@@ -1,23 +1,37 @@
 import pytest
 
 from agent_bench.errors import IdentityMismatch
-from agent_bench.harnesses import CopilotAdapter, OpenCodeAdapter
+from agent_bench.harnesses import ClaudeCodeAdapter, CopilotAdapter, OpenCodeAdapter
 from agent_bench.models import HarnessConfig
 
 
-def config(tmp_path, harness="copilot"):
+def config(tmp_path, harness="copilot", model="gpt-fixed", arguments=()):
     return HarnessConfig(
         root=tmp_path,
         id=f"{harness}-fixture",
         harness=harness,
-        model="gpt-fixed",
+        model=model,
         provider="github-copilot" if harness == "opencode" else None,
         agent="build" if harness == "opencode" else None,
         harness_config=tmp_path / "harness",
         workspace_config=tmp_path / "workspace",
         auth_profile="work",
-        arguments=[],
+        arguments=list(arguments),
     )
+
+
+def claude_config(tmp_path, arguments=()):
+    return config(
+        tmp_path,
+        harness="claude-code",
+        model="claude-sonnet-4-6",
+        arguments=arguments,
+    )
+
+
+def claude_result(*models):
+    entries = ",".join(f'"{model}":{{"costUSD":0.1}}' for model in models)
+    return '{"type":"result","modelUsage":{' + entries + "}}"
 
 
 def test_copilot_command_pins_model_and_disables_remote(tmp_path):
@@ -62,3 +76,50 @@ def test_opencode_openai_identity_is_accepted_when_pinned(tmp_path):
     OpenCodeAdapter(value).verify_identity(
         '{"providerID":"openai","modelID":"gpt-fixed"}'
     )
+
+
+def test_claude_code_command_pins_model_and_keeps_prompt_last(tmp_path):
+    command = ClaudeCodeAdapter(claude_config(tmp_path)).command("fix it")
+    assert command[0] == "claude"
+    assert "--print" in command
+    assert command[command.index("--model") + 1] == "claude-sonnet-4-6"
+    assert command[command.index("--output-format") + 1] == "json"
+    assert "--dangerously-skip-permissions" in command
+    assert "--no-session-persistence" in command
+    # Claude Code reads the prompt as a positional argument.
+    assert command[-1] == "fix it"
+
+
+def test_claude_code_treatment_arguments_precede_the_prompt(tmp_path):
+    adapter = ClaudeCodeAdapter(claude_config(tmp_path, ["--effort", "high"]))
+    command = adapter.command("fix it")
+    assert command[command.index("--effort") + 1] == "high"
+    assert command[-1] == "fix it"
+
+
+def test_claude_code_accepts_the_pinned_model_beside_its_auxiliary_model(tmp_path):
+    adapter = ClaudeCodeAdapter(claude_config(tmp_path))
+    provider, model = adapter.verify_identity(
+        claude_result("claude-haiku-4-5-20251001", "claude-sonnet-4-6")
+    )
+    assert (provider, model) == (None, "claude-sonnet-4-6")
+
+
+def test_claude_code_rejects_a_substituted_main_model(tmp_path):
+    adapter = ClaudeCodeAdapter(claude_config(tmp_path))
+    with pytest.raises(IdentityMismatch):
+        adapter.verify_identity(claude_result("claude-opus-4-1"))
+
+
+def test_claude_code_rejects_an_unnamed_extra_model(tmp_path):
+    adapter = ClaudeCodeAdapter(claude_config(tmp_path))
+    with pytest.raises(IdentityMismatch, match="claude-opus-4-1"):
+        adapter.verify_identity(
+            claude_result("claude-sonnet-4-6", "claude-opus-4-1")
+        )
+
+
+def test_claude_code_identity_is_fail_closed_without_a_usage_report(tmp_path):
+    adapter = ClaudeCodeAdapter(claude_config(tmp_path))
+    with pytest.raises(IdentityMismatch):
+        adapter.verify_identity('{"type":"result","result":"done"}')

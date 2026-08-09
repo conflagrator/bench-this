@@ -4,12 +4,26 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from .config import CLAUDE_CODE_HARNESS, COPILOT_HARNESS, OPENCODE_HARNESS
 from .errors import ConfigurationError, IdentityMismatch
 from .models import HarnessConfig, Usage
-from .telemetry import extract_identities, extract_identity, parse_usage
+from .telemetry import (
+    extract_identities,
+    extract_identity,
+    extract_reported_models,
+    parse_usage,
+)
 
 
 PREFLIGHT_PROMPT = "Reply with exactly BENCH_PREFLIGHT_OK. Do not read or write files."
+
+# Claude Code routes small internal operations through a fixed auxiliary model
+# regardless of --model, so its usage report always names a second model. A real
+# preflight against Claude Code 2.1.138 with `--model claude-sonnet-4-6` reported
+# modelUsage keys {"claude-haiku-4-5-20251001", "claude-sonnet-4-6"}. Treating the
+# auxiliary entry as a substitution would fail every run, while accepting any
+# unnamed extra model would hide a genuine fallback, so only this family passes.
+CLAUDE_CODE_AUXILIARY_MODEL_PREFIXES = ("claude-haiku-",)
 
 
 class HarnessAdapter(ABC):
@@ -148,11 +162,68 @@ class OpenCodeAdapter(HarnessAdapter):
         return identities[-1]
 
 
-def adapter_for(config: HarnessConfig) -> HarnessAdapter:
-    """Select one of the two deliberately direct v1 harness branches."""
+class ClaudeCodeAdapter(HarnessAdapter):
+    """Claude Code CLI print-mode adapter for first-party Anthropic accounts."""
 
-    if config.harness == "copilot":
+    def command(self, prompt: str, workspace: str = "/workspace") -> List[str]:
+        """Grant autonomous tools while keeping the run disposable and pinned.
+
+        The prompt stays last because Claude Code reads it as a positional
+        argument, and the container already starts in the mounted workspace.
+        """
+
+        return [
+            "claude",
+            "--print",
+            "--model",
+            self.config.model,
+            "--output-format",
+            "json",
+            "--dangerously-skip-permissions",
+            "--no-session-persistence",
+            *self.config.arguments,
+            prompt,
+        ]
+
+    def environment(self) -> Dict[str, str]:
+        """Return an allowlist; Claude Code resolves its state from HOME alone."""
+
+        return {
+            "HOME": "/home/bench",
+            "NO_COLOR": "1",
+        }
+
+    def verify_identity(self, stdout: str, stderr: str = "") -> Tuple[Optional[str], str]:
+        """Require the pinned model and reject any non-auxiliary substitution."""
+
+        reported = extract_reported_models(f"{stdout}\n{stderr}")
+        if not reported:
+            raise IdentityMismatch("Claude Code did not report a resolved model identity")
+        if self.config.model not in reported:
+            raise IdentityMismatch(
+                f"expected model {self.config.model!r}, harness reported {reported!r}"
+            )
+        unexpected = [
+            model
+            for model in reported
+            if model != self.config.model
+            and not model.startswith(CLAUDE_CODE_AUXILIARY_MODEL_PREFIXES)
+        ]
+        if unexpected:
+            raise IdentityMismatch(
+                f"expected only {self.config.model!r} and an auxiliary model, "
+                "harness also resolved: " + ", ".join(unexpected)
+            )
+        return None, self.config.model
+
+
+def adapter_for(config: HarnessConfig) -> HarnessAdapter:
+    """Select one of the deliberately direct v1 harness branches."""
+
+    if config.harness == COPILOT_HARNESS:
         return CopilotAdapter(config)
-    if config.harness == "opencode":
+    if config.harness == OPENCODE_HARNESS:
         return OpenCodeAdapter(config)
+    if config.harness == CLAUDE_CODE_HARNESS:
+        return ClaudeCodeAdapter(config)
     raise ConfigurationError(f"unsupported harness: {config.harness}")

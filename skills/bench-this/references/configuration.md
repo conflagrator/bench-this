@@ -94,6 +94,9 @@ where the runner can safely wait for hidden input.
 # Native Copilot CLI has no provider argument.
 ./benchmarks/run.py auth login --harness copilot --profile copilot
 
+# Claude Code has no provider argument either.
+./benchmarks/run.py auth login --harness claude-code --profile claude
+
 # Manual Bedrock setup; do not launch this from an agent-assisted flow.
 ./benchmarks/run.py auth login --harness opencode \
   --provider amazon-bedrock --profile bedrock
@@ -104,6 +107,7 @@ After a newly completed login, verify only the matching profile and harness:
 ```bash
 ./benchmarks/run.py auth verify --harness opencode --profile openai
 ./benchmarks/run.py auth verify --harness copilot --profile copilot
+./benchmarks/run.py auth verify --harness claude-code --profile claude
 ./benchmarks/run.py auth verify --harness opencode --profile bedrock
 ```
 
@@ -136,6 +140,21 @@ python <skill-directory>/scripts/configure.py <repository> \
   --model gpt-5.4-mini \
   --auth-profile copilot
 ```
+
+Claude Code also omits the provider:
+
+```bash
+python <skill-directory>/scripts/configure.py <repository> \
+  --harness claude-code \
+  --model claude-sonnet-4-6 \
+  --auth-profile claude
+```
+
+Pin the full Claude model name. An alias such as `opus` or `sonnet` resolves to whatever that alias
+currently points at, which breaks reproducibility and fails the identity preflight. The runner owns
+`--model`, `--fallback-model`, and `--output-format`; a treatment that lists any of them in
+`arguments` is rejected at load time. Claude Code always bills a small auxiliary Haiku model beside
+the pinned one, so the preflight accepts that pair and rejects every other model.
 
 For Copilot Business through OpenCode, use the dedicated flag:
 
@@ -242,10 +261,14 @@ python <skill-directory>/scripts/configure.py <repository> \
   --skill /absolute/path/to/ponytail
 ```
 
-The generator copies each skill into `workspace/.agents/skills/<name>`, which both supported
-harnesses discover natively. For OpenCode it also permits the native skill tool. This is only the
-first configuration step: every skill treatment must apply the named skill to every solver task.
+The generator copies each skill into the path its harness discovers natively: Copilot CLI and
+OpenCode read `workspace/.agents/skills/<name>`, while Claude Code reads
+`workspace/.claude/skills/<name>`. For OpenCode it also permits the native skill tool. This is only
+the first configuration step: every skill treatment must apply the named skill to every solver task.
 Pin or preserve the exact reviewed skill version outside the benchmark before copying it.
+
+Because the discovery paths differ, a skill comparison across harnesses is not a like-for-like
+staging change. State which path each treatment used when reporting such a comparison.
 
 Inspect upstream harness-specific activation instructions before completing the variant. Stage the
 minimal reviewed `AGENTS.md`, rules, plugin, hooks, or harness configuration under only that
@@ -310,6 +333,26 @@ For Copilot CLI, create `harness/mcp-config.json` using its native `mcpServers` 
   }
 }
 ```
+
+For Claude Code, create `workspace/.mcp.json` using its project-scoped `mcpServers` schema:
+
+```json
+{
+  "mcpServers": {
+    "compact": {
+      "type": "stdio",
+      "command": "compact-mcp",
+      "args": [],
+      "env": {}
+    }
+  }
+}
+```
+
+Claude Code's `harness/` directory is staged as `~/.claude`, which holds its settings rather than
+its
+project MCP configuration, so an MCP treatment for this harness belongs in the workspace overlay.
+Confirm the exact schema and scope against current Claude Code documentation before staging it.
 
 The runner stages `harness/` into the disposable native configuration home. Preserve the generated
 OpenCode provider, model, sharing, and permission settings when adding its `mcp` mapping. Never put

@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Dict, Optional
 
-from .config import AMAZON_BEDROCK_PROVIDER
+from .config import AMAZON_BEDROCK_PROVIDER, CLAUDE_CODE_HARNESS, COPILOT_HARNESS
 from .errors import ConfigurationError, InfrastructureError
 from .models import HarnessConfig, ProjectConfig, TaskConfig
 
@@ -17,6 +17,9 @@ from .models import HarnessConfig, ProjectConfig, TaskConfig
 PUBLIC_TESTS_WORKSPACE_DIRECTORY = ".agent-bench-public-tests"
 BEDROCK_CREDENTIALS_FILE = Path("credentials.json")
 BEDROCK_TOKEN_ENVIRONMENT_VARIABLE = "AWS_BEARER_TOKEN_BEDROCK"
+# Claude Code resolves its state from HOME, so the profile mirrors the real
+# layout and the runner copies it straight into the disposable home.
+CLAUDE_CODE_CREDENTIALS_FILE = Path(".claude") / ".credentials.json"
 
 
 def _reject_symlinks(root: Path, label: str) -> None:
@@ -315,8 +318,10 @@ def stage_home(
 
     # Harness configuration overlays copied auth state so an auth profile cannot
     # silently replace the experiment's selected settings.
-    if config.harness == "copilot":
+    if config.harness == COPILOT_HARNESS:
         config_target = destination / ".copilot"
+    elif config.harness == CLAUDE_CODE_HARNESS:
+        config_target = destination / ".claude"
     else:
         config_target = destination / ".config" / "opencode"
     copy_contents(config.harness_config, config_target, "harness_config")

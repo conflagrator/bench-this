@@ -29,12 +29,17 @@ The following harness and provider combinations are currently supported.
 
 | Harness            | Provider or account               |
 | ------------------ | --------------------------------- |
+| Claude Code        | Anthropic account                 |
 | Native Copilot CLI | GitHub Copilot                    |
 | OpenCode           | OpenAI (`openai`)                 |
 | OpenCode           | GitHub Copilot (`github-copilot`) |
 | OpenCode           | OpenCode Zen (`opencode`)         |
 | OpenCode           | OpenCode Go (`opencode-go`)       |
 | OpenCode           | Amazon Bedrock (`amazon-bedrock`) |
+
+Claude Code runs against a first-party Anthropic account and takes no `--provider`. Anthropic models
+are also reachable through OpenCode with `amazon-bedrock`. That route compares the *model*; the
+`claude-code` harness compares Claude Code itself.
 
 See [configuration.md](skills/bench-this/references/configuration.md) for setup commands and
 reproducibility rules.
@@ -195,6 +200,16 @@ python <skill-directory>/scripts/configure.py <target-repository> \
   --auth-profile <profile>
 ```
 
+Claude Code also omits the provider. Pin the full model name rather than an alias such as `opus`, so
+the recorded identity matches the model the run actually billed:
+
+```bash
+python <skill-directory>/scripts/configure.py <target-repository> \
+  --harness claude-code \
+  --model <pinned-model> \
+  --auth-profile <profile>
+```
+
 Amazon Bedrock treatments require `--provider amazon-bedrock` and an explicit
 `--bedrock-region`. Their API key uses a runner-managed profile rather than OpenCode's interactive
 login:
@@ -233,6 +248,9 @@ device flow, or a provider token. Profiles live outside the target repository un
 
 # Or, for native Copilot CLI:
 ./benchmarks/run.py auth login --harness copilot --profile <profile>
+
+# Or, for Claude Code:
+./benchmarks/run.py auth login --harness claude-code --profile <profile>
 
 # Manual Amazon Bedrock setup; the user runs this in their own terminal.
 ./benchmarks/run.py auth login \
@@ -424,7 +442,8 @@ Failures are kept distinct so an agent is not blamed for a broken laboratory:
 
 The summary reports pass rate, public and hidden completion, their combined total, public-test
 mutation telemetry, total/input/cached-input/output/reasoning tokens, cache hit rate when cached
-input is present, solver and total runtime, costs when known, and failure counts. Provider-reported cost remains
+input is present, solver and total runtime, costs when known, and failure counts. Provider-reported
+cost remains
 separate from locally estimated cost. The runner uses benchmark-defined `prices` first, then falls
 back to the live [Models.dev](https://models.dev/) provider catalog. Native Copilot CLI runs export
 content-free OpenTelemetry so cache and reasoning token buckets can contribute to this

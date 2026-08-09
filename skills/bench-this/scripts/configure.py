@@ -13,7 +13,8 @@ from typing import Dict, Iterable, Optional
 
 
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-SUPPORTED_HARNESSES = {"copilot", "opencode"}
+CLAUDE_CODE_HARNESS = "claude-code"
+SUPPORTED_HARNESSES = {CLAUDE_CODE_HARNESS, "copilot", "opencode"}
 SUPPORTED_OPENCODE_PROVIDERS = {
     "amazon-bedrock",
     "github-copilot",
@@ -84,7 +85,7 @@ def create_configuration(
     if harness == "opencode" and provider not in SUPPORTED_OPENCODE_PROVIDERS:
         supported = ", ".join(sorted(SUPPORTED_OPENCODE_PROVIDERS))
         raise ValueError(f"OpenCode configurations require --provider: {supported}")
-    if harness == "copilot" and provider is not None:
+    if harness != "opencode" and provider is not None:
         raise ValueError("--provider applies only to OpenCode configurations")
     if github_copilot_business and (harness != "opencode" or provider != "github-copilot"):
         raise ValueError(
@@ -174,7 +175,13 @@ def create_configuration(
             (temporary / "harness" / "opencode.json").write_text(
                 json.dumps(opencode, indent=2) + "\n", encoding="utf-8"
             )
-        skill_root = temporary / "workspace" / ".agents" / "skills"
+        # Each harness discovers workspace skills at its own path, so staging the
+        # shared .agents location for Claude Code would copy the files without
+        # ever activating them.
+        if harness == CLAUDE_CODE_HARNESS:
+            skill_root = temporary / "workspace" / ".claude" / "skills"
+        else:
+            skill_root = temporary / "workspace" / ".agents" / "skills"
         for skill_dir, name in zip(skill_dirs, skill_names):
             shutil.copytree(
                 skill_dir,

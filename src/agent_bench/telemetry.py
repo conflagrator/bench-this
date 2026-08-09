@@ -66,7 +66,14 @@ def _usage_from_mapping(value: Dict[str, Any]) -> Tuple[int, int, int, int, int]
             _number(
                 value.get(
                     "cache_read",
-                    value.get("cache_read_tokens", value.get("cacheReadTokens", cache.get("read"))),
+                    value.get(
+                        "cache_read_tokens",
+                        value.get(
+                            "cacheReadTokens",
+                            # Claude Code reports Anthropic's native key names.
+                            value.get("cache_read_input_tokens", cache.get("read")),
+                        ),
+                    ),
                 )
             )
         ),
@@ -74,7 +81,13 @@ def _usage_from_mapping(value: Dict[str, Any]) -> Tuple[int, int, int, int, int]
             _number(
                 value.get(
                     "cache_write",
-                    value.get("cache_write_tokens", value.get("cacheWriteTokens", cache.get("write"))),
+                    value.get(
+                        "cache_write_tokens",
+                        value.get(
+                            "cacheWriteTokens",
+                            value.get("cache_creation_input_tokens", cache.get("write")),
+                        ),
+                    ),
                 )
             )
         ),
@@ -145,7 +158,11 @@ def parse_usage(text: str) -> Usage:
                 cache_write_tokens += cache_write
             direct_cost = _number(mapping.get("native_cost_usd"))
             if not direct_cost and ("tokens" in mapping or "usage" in mapping):
-                direct_cost = _number(mapping.get("cost"))
+                # Claude Code names the whole-run figure total_cost_usd and already
+                # sums its per-model costUSD entries, so only the total is read.
+                direct_cost = _number(
+                    mapping.get("cost", mapping.get("total_cost_usd"))
+                )
             if direct_cost > 0:
                 costs.append(direct_cost)
     return Usage(
@@ -194,6 +211,23 @@ def extract_identities(text: str) -> List[Tuple[Optional[str], str]]:
                 (provider_match.group(1) if provider_match else None, model_match.group(1))
             )
     return identities
+
+
+def extract_reported_models(text: str) -> List[str]:
+    """Collect every model Claude Code billed during a run.
+
+    Claude Code's result envelope carries no `model` field. It reports identity
+    only as the keys of its `modelUsage` mapping, so the generic identity keys
+    above never match it and a dedicated reader is required.
+    """
+
+    models = []
+    for event in parse_json_events(text):
+        for mapping in _walk(event):
+            usage_by_model = mapping.get("modelUsage")
+            if isinstance(usage_by_model, dict):
+                models.extend(name for name in usage_by_model if isinstance(name, str))
+    return sorted(set(models))
 
 
 def extract_identity(text: str) -> Tuple[Optional[str], Optional[str]]:

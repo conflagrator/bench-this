@@ -29,6 +29,27 @@ installed version and selected model determine actual support. `max` is Copilot'
 Anthropic tier, not a generic synonym for `xhigh`. Prefer the long `--reasoning-effort` spelling in
 benchmark manifests so the treatment is self-explanatory.
 
+## Claude Code
+
+Pass Claude Code's native flag through `arguments`:
+
+```yaml
+id: claude-code-claude-sonnet-4-6-high
+harness: claude-code
+model: claude-sonnet-4-6
+harness_config: harness
+workspace_config: workspace
+auth_profile: claude
+arguments:
+  - --effort
+  - high
+```
+
+Claude Code 2.1.138 documents `--effort <level>` with `low`, `medium`, `high`, `xhigh`, and `max`.
+Confirm the levels against the installed CLI rather than this list, and note that the pinned model
+determines which of them it actually honors. The runner rejects `--model`, `--fallback-model`, and
+`--output-format` here, so an effort treatment changes only the effort.
+
 ## OpenCode
 
 Pass OpenCode's native model variant through `arguments`:
@@ -85,6 +106,7 @@ pinned provider and model; otherwise use a supported built-in variant.
 Check the installed CLI's help and model inventory because accepted levels can change:
 
 ```bash
+claude --help
 copilot --help
 opencode models <provider> --verbose
 ```

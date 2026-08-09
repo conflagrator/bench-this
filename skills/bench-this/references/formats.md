@@ -60,6 +60,21 @@ exactly match `requirement_groups`. Public and hidden IDs are scored and reporte
 overall diagnostic score combines both sets. Strict task success for skill-authored tasks requires
 the solver, public suite, and hidden suite all to exit `0`.
 
+## Claude Code configuration
+
+```yaml
+id: claude-code-model-a
+harness: claude-code
+model: model-a
+harness_config: harness
+workspace_config: workspace
+auth_profile: claude
+arguments: []
+```
+
+Claude Code takes no `provider` and no `agent`. Its `arguments` must not contain `--model`,
+`--fallback-model`, or `--output-format`, which the runner owns.
+
 ## Copilot configuration
 
 ```yaml

@@ -362,6 +362,68 @@ auth_profile: bedrock
     )
 
 
+def test_schema_accepts_claude_code_harness(tmp_path):
+    root = tmp_path / "claude-code"
+    (root / "harness").mkdir(parents=True)
+    (root / "workspace").mkdir()
+    path = write(
+        root / "configuration.yaml",
+        """id: claude-code
+harness: claude-code
+model: claude-sonnet-4-6
+harness_config: harness
+workspace_config: workspace
+auth_profile: claude
+arguments: ["--effort", "high"]
+""",
+    )
+    config = load_harness(path)
+
+    assert config.harness == "claude-code"
+    assert config.provider is None
+    # Only OpenCode qualifies the model with a provider prefix.
+    assert config.qualified_model == "claude-sonnet-4-6"
+    assert config.arguments == ["--effort", "high"]
+
+
+def test_claude_code_rejects_arguments_that_unpin_the_model(tmp_path):
+    root = tmp_path / "claude-code-unpinned"
+    (root / "harness").mkdir(parents=True)
+    (root / "workspace").mkdir()
+    path = write(
+        root / "configuration.yaml",
+        """id: claude-code-unpinned
+harness: claude-code
+model: claude-sonnet-4-6
+harness_config: harness
+workspace_config: workspace
+auth_profile: claude
+arguments: ["--fallback-model", "claude-opus-4-1"]
+""",
+    )
+    with pytest.raises(ConfigurationError, match="runner-owned flags"):
+        load_harness(path)
+
+
+def test_provider_is_rejected_outside_the_opencode_harness(tmp_path):
+    root = tmp_path / "claude-code-provider"
+    (root / "harness").mkdir(parents=True)
+    (root / "workspace").mkdir()
+    path = write(
+        root / "configuration.yaml",
+        """id: claude-code-provider
+harness: claude-code
+provider: openai
+model: claude-sonnet-4-6
+harness_config: harness
+workspace_config: workspace
+auth_profile: claude
+""",
+    )
+    with pytest.raises(ConfigurationError, match="only to the OpenCode harness"):
+        load_harness(path)
+
+
 def test_schema_rejects_path_escape(tmp_path):
     path = write(
         tmp_path / "copilot/configuration.yaml",

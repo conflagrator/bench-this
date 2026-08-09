@@ -10,6 +10,9 @@ from pathlib import Path
 
 from .config import (
     AMAZON_BEDROCK_PROVIDER,
+    CLAUDE_CODE_HARNESS,
+    COPILOT_HARNESS,
+    SUPPORTED_HARNESSES,
     SUPPORTED_OPENCODE_PROVIDERS,
     discover_harnesses,
     discover_tasks,
@@ -20,7 +23,11 @@ from .errors import BenchmarkError, ConfigurationError, InfrastructureError
 from .harnesses import adapter_for
 from .runner import DEFAULT_JOBS, BenchmarkRunner
 from .scaffold import scaffold
-from .workspace import auth_profile_root, store_bedrock_api_key
+from .workspace import (
+    CLAUDE_CODE_CREDENTIALS_FILE,
+    auth_profile_root,
+    store_bedrock_api_key,
+)
 
 
 def _benchmark_dir(value: str) -> Path:
@@ -80,12 +87,12 @@ def _parser() -> argparse.ArgumentParser:
     auth = commands.add_parser("auth")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     login = auth_commands.add_parser("login")
-    login.add_argument("--harness", choices=("copilot", "opencode"), required=True)
+    login.add_argument("--harness", choices=sorted(SUPPORTED_HARNESSES), required=True)
     login.add_argument("--profile", required=True)
     login.add_argument("--provider", choices=sorted(SUPPORTED_OPENCODE_PROVIDERS))
     verify = auth_commands.add_parser("verify")
     verify.add_argument("--profile", required=True)
-    verify.add_argument("--harness", choices=("copilot", "opencode"))
+    verify.add_argument("--harness", choices=sorted(SUPPORTED_HARNESSES))
     return parser
 
 
@@ -98,12 +105,17 @@ def _login(project, harness: str, profile: str, provider=None) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     engine = DockerEngine()
     environment = {"HOME": "/home/bench", "NO_COLOR": "1"}
-    if harness == "copilot":
+    if harness == COPILOT_HARNESS:
         if provider is not None:
             raise ConfigurationError("--provider applies only to the OpenCode harness")
         environment["COPILOT_HOME"] = "/home/bench/.copilot"
         command = ["copilot"]
         print("In Copilot CLI, run /login, finish the device flow, then exit with Ctrl-D.")
+    elif harness == CLAUDE_CODE_HARNESS:
+        if provider is not None:
+            raise ConfigurationError("--provider applies only to the OpenCode harness")
+        command = ["claude", "auth", "login"]
+        print("In Claude Code, finish the browser or device flow, then exit with Ctrl-D.")
     else:
         if provider is None:
             raise ConfigurationError("OpenCode login requires an explicit --provider")
@@ -129,7 +141,29 @@ def _login(project, harness: str, profile: str, provider=None) -> None:
     )
     if harness == "opencode":
         _narrow_opencode_profile(destination, provider)
+    elif harness == CLAUDE_CODE_HARNESS:
+        _narrow_claude_code_profile(destination)
     print(f"Saved {harness} profile under {destination}")
+
+
+def _narrow_claude_code_profile(destination: Path) -> None:
+    """Retain only the credential file and discard login-generated state."""
+
+    credentials_path = destination / CLAUDE_CODE_CREDENTIALS_FILE
+    try:
+        credentials = credentials_path.read_bytes()
+    except FileNotFoundError as exc:
+        raise InfrastructureError(
+            f"Claude Code login did not create {CLAUDE_CODE_CREDENTIALS_FILE}"
+        ) from exc
+
+    # Claude Code login also writes project state, session transcripts, telemetry,
+    # caches, and plugin state. None are credentials, and retaining them would
+    # both broaden the run profile and leak host history into every container.
+    shutil.rmtree(destination)
+    credentials_path.parent.mkdir(parents=True, exist_ok=True)
+    credentials_path.write_bytes(credentials)
+    credentials_path.chmod(0o600)
 
 
 def _narrow_opencode_profile(destination: Path, provider: str) -> None:

@@ -4,8 +4,8 @@ description: >-
   Create fair project-specific coding-agent benchmark tasks from historical pull requests and
   validate them with the bundled v1 runner. Use when selecting substantial deterministic changes,
   authoring behavior-focused prompts and hidden evaluators, scaffolding benchmark files, or
-  validating base-fail/reference-pass tasks for Copilot CLI and OpenCode comparisons using
-  GitHub Copilot, OpenAI, OpenCode Go, or Amazon Bedrock authentication.
+  validating base-fail/reference-pass tasks for Claude Code, Copilot CLI, and OpenCode comparisons
+  using Anthropic, GitHub Copilot, OpenAI, OpenCode Go, or Amazon Bedrock authentication.
 ---
 
 # Create a project benchmark
@@ -321,7 +321,18 @@ profile label `opencode-go`. Treat profile labels as user-chosen names; they are
 provider and model.
 
 The generator defaults to OpenCode for backwards compatibility. Use `--harness copilot` for native
-Copilot CLI treatments; provider is only valid with `--harness opencode`.
+Copilot CLI treatments and `--harness claude-code` for Claude Code; provider is only valid with
+`--harness opencode`.
+
+Claude Code authenticates against a first-party Anthropic account through
+`auth login --harness claude-code --profile <profile>`, which keeps only the credential file and
+discards the project state, transcripts, and caches its login also writes. Pin the full model name
+rather than an alias such as `opus`, because the runner compares the pin against the models the run
+actually billed. Claude Code always routes small internal operations through an auxiliary Haiku
+model, so that entry alongside the pinned model is expected; any other model fails the identity
+check. Do not pass `--model`, `--fallback-model`, or `--output-format` in a treatment's `arguments`;
+the runner owns them and a configuration that overrides them is rejected. Reasoning effort is
+available as `--effort` with the levels that harness documents.
 
 Configuring treatments or validating tasks does not authorize their execution. Run treatments only
 when the user explicitly asks you to do so, and execute exactly the requested task, configuration,

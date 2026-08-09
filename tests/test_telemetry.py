@@ -1,4 +1,25 @@
-from agent_bench.telemetry import extract_identity, parse_usage
+from agent_bench.telemetry import extract_identity, extract_reported_models, parse_usage
+
+
+# Captured from a real `claude --print --output-format json` preflight against
+# Claude Code 2.1.138. The nested `iterations` and `modelUsage` entries repeat the
+# same counts, so parsing must read the top-level `usage` mapping exactly once.
+CLAUDE_CODE_RESULT = (
+    '{"type":"result","subtype":"success","is_error":false,"duration_ms":3700,'
+    '"num_turns":1,"result":"BENCH_PREFLIGHT_OK","stop_reason":"end_turn",'
+    '"total_cost_usd":0.076052,"usage":{"input_tokens":10,'
+    '"cache_creation_input_tokens":19988,"cache_read_input_tokens":0,'
+    '"output_tokens":43,"service_tier":"standard",'
+    '"iterations":[{"input_tokens":10,"output_tokens":43,'
+    '"cache_read_input_tokens":0,"cache_creation_input_tokens":19988,'
+    '"type":"message"}]},'
+    '"modelUsage":{"claude-haiku-4-5-20251001":{"inputTokens":357,'
+    '"outputTokens":13,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,'
+    '"costUSD":0.000422},"claude-sonnet-4-6":{"inputTokens":10,'
+    '"outputTokens":43,"cacheReadInputTokens":0,'
+    '"cacheCreationInputTokens":19988,"costUSD":0.07563}},'
+    '"permission_denials":[],"terminal_reason":"completed"}'
+)
 
 
 def test_copilot_otel_fixture_parses_tokens_and_native_cost():
@@ -41,3 +62,23 @@ def test_opencode_info_log_exposes_resolved_identity():
         "session.id=fixture small=false agent=build\n"
     )
     assert extract_identity(raw) == ("openai", "gpt-5.4-mini")
+
+
+def test_claude_code_result_parses_anthropic_cache_keys_and_total_cost():
+    usage = parse_usage(CLAUDE_CODE_RESULT)
+    assert usage.input_tokens == 10
+    assert usage.output_tokens == 43
+    assert usage.cache_read_tokens == 0
+    # Anthropic names this cache_creation_input_tokens rather than cache_write.
+    assert usage.cache_write_tokens == 19988
+    assert usage.reasoning_tokens is None
+    assert usage.native_cost_usd == 0.076052
+
+
+def test_claude_code_reports_every_billed_model():
+    # The envelope carries no `model` field, so the generic reader finds nothing.
+    assert extract_identity(CLAUDE_CODE_RESULT) == (None, None)
+    assert extract_reported_models(CLAUDE_CODE_RESULT) == [
+        "claude-haiku-4-5-20251001",
+        "claude-sonnet-4-6",
+    ]

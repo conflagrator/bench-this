@@ -1,0 +1,7 @@
+id: claude-code-example
+harness: claude-code
+model: replace-with-pinned-model
+harness_config: harness
+workspace_config: workspace
+auth_profile: claude
+arguments: []

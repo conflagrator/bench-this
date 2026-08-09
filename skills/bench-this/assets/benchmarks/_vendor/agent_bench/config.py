@@ -27,6 +27,13 @@ SUPPORTED_OPENCODE_PROVIDERS = {
     "opencode",
     "opencode-go",
 }
+CLAUDE_CODE_HARNESS = "claude-code"
+COPILOT_HARNESS = "copilot"
+OPENCODE_HARNESS = "opencode"
+SUPPORTED_HARNESSES = {CLAUDE_CODE_HARNESS, COPILOT_HARNESS, OPENCODE_HARNESS}
+# Claude Code resolves these flags after the runner's pinned --model, so accepting
+# them from a treatment's arguments would silently unpin the measured identity.
+CLAUDE_CODE_RESERVED_ARGUMENTS = {"--model", "--fallback-model", "--output-format"}
 
 
 def _load_mapping(path: Path) -> Dict[str, Any]:
@@ -287,14 +294,15 @@ def load_harness(path: Path) -> HarnessConfig:
             f"configuration id {config_id!r} must match directory {path.parent.name!r}"
         )
     harness = data["harness"]
-    if harness not in {"copilot", "opencode"}:
-        raise ConfigurationError(f"{path}: harness must be copilot or opencode")
+    if harness not in SUPPORTED_HARNESSES:
+        supported = ", ".join(sorted(SUPPORTED_HARNESSES))
+        raise ConfigurationError(f"{path}: harness must be one of: {supported}")
     model = data["model"]
     if not isinstance(model, str) or not model.strip() or model == "auto":
         raise ConfigurationError(f"{path}: model must be explicitly pinned")
     provider = data.get("provider")
     agent = data.get("agent")
-    if harness == "opencode":
+    if harness == OPENCODE_HARNESS:
         if provider not in SUPPORTED_OPENCODE_PROVIDERS:
             supported = ", ".join(sorted(SUPPORTED_OPENCODE_PROVIDERS))
             raise ConfigurationError(
@@ -302,9 +310,20 @@ def load_harness(path: Path) -> HarnessConfig:
             )
         if not isinstance(agent, str) or not agent:
             raise ConfigurationError("OpenCode configurations require an agent")
+    elif provider is not None:
+        raise ConfigurationError(
+            f"{path}: provider applies only to the OpenCode harness"
+        )
     arguments = data.get("arguments", [])
     if not isinstance(arguments, list) or not all(isinstance(item, str) for item in arguments):
         raise ConfigurationError(f"{path}: arguments must be a list of strings")
+    if harness == CLAUDE_CODE_HARNESS:
+        reserved = sorted(CLAUDE_CODE_RESERVED_ARGUMENTS.intersection(arguments))
+        if reserved:
+            raise ConfigurationError(
+                f"{path}: arguments must not override runner-owned flags: "
+                + ", ".join(reserved)
+            )
     auth_profile = _id(data["auth_profile"], "auth_profile")
     harness_config = _existing_directory(
         _relative_path(path.parent, data["harness_config"], "harness_config"),

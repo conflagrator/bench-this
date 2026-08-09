@@ -161,6 +161,33 @@ def test_stage_home_uses_only_selected_profile_and_config(tmp_path):
     assert not (home / ".copilot/personal-token.json").exists()
 
 
+def test_stage_home_places_claude_code_config_under_dot_claude(tmp_path):
+    root = tmp_path / "config"
+    (root / "harness").mkdir(parents=True)
+    (root / "harness/settings.json").write_text('{"model":"ignored"}')
+    auth = tmp_path / "auth"
+    # Claude Code resolves its state from HOME, so the profile mirrors that layout.
+    selected = auth / "work" / "claude-code" / ".claude"
+    selected.mkdir(parents=True)
+    (selected / ".credentials.json").write_text("secret")
+    config = HarnessConfig(
+        root=root,
+        id="claude-code",
+        harness="claude-code",
+        model="claude-sonnet-4-6",
+        harness_config=root / "harness",
+        workspace_config=root / "workspace",
+        auth_profile="work",
+        arguments=[],
+    )
+
+    home = tmp_path / "home"
+    stage_home(config, home, auth)
+    assert (home / ".claude/.credentials.json").read_text() == "secret"
+    assert (home / ".claude/settings.json").exists()
+    assert not (home / ".config/opencode").exists()
+
+
 def test_stage_home_rejects_symlinked_auth(tmp_path):
     root = tmp_path / "config"
     (root / "harness").mkdir(parents=True)

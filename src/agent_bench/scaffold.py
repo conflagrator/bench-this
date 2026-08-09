@@ -66,6 +66,8 @@ def scaffold(project_root: Path) -> Path:
     shutil.copytree(template, destination, dirs_exist_ok=True)
     _set_image_name(destination, project_root)
     for relative in (
+        "configurations/claude-code-example/harness",
+        "configurations/claude-code-example/workspace",
         "configurations/copilot-example/harness",
         "configurations/copilot-example/workspace",
         "configurations/opencode-example/workspace",

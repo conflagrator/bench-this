@@ -315,6 +315,74 @@ def test_copies_approved_skill_for_opencode(tmp_path: Path) -> None:
     assert "instructions" not in config
 
 
+def test_creates_claude_code_configuration(tmp_path: Path) -> None:
+    repository = scaffold(tmp_path)
+
+    result = run_configure(
+        repository,
+        "--harness",
+        "claude-code",
+        "--model",
+        "claude-sonnet-4-6",
+        "--auth-profile",
+        "claude",
+    )
+
+    assert result.returncode == 0, result.stderr
+    root = repository / "benchmarks/configurations/claude-code-claude-sonnet-4-6"
+    manifest = (root / "configuration.yaml").read_text()
+    assert "harness: claude-code" in manifest
+    assert "provider:" not in manifest
+    assert "agent:" not in manifest
+    assert not (root / "harness/opencode.json").exists()
+    assert (root / "harness").is_dir()
+    assert (root / "workspace").is_dir()
+
+
+def test_copies_approved_skill_to_the_claude_code_discovery_path(tmp_path: Path) -> None:
+    repository = scaffold(tmp_path)
+    skill = create_skill(tmp_path)
+
+    result = run_configure(
+        repository,
+        "--id",
+        "claude-code-claude-sonnet-4-6-ponytail",
+        "--harness",
+        "claude-code",
+        "--model",
+        "claude-sonnet-4-6",
+        "--auth-profile",
+        "claude",
+        "--skill",
+        str(skill),
+    )
+
+    assert result.returncode == 0, result.stderr
+    root = repository / "benchmarks/configurations/claude-code-claude-sonnet-4-6-ponytail"
+    # Claude Code discovers workspace skills under .claude/skills, not .agents.
+    assert (root / "workspace/.claude/skills/ponytail/SKILL.md").is_file()
+    assert not (root / "workspace/.agents").exists()
+
+
+def test_rejects_provider_for_claude_code(tmp_path: Path) -> None:
+    repository = scaffold(tmp_path)
+
+    result = run_configure(
+        repository,
+        "--harness",
+        "claude-code",
+        "--provider",
+        "openai",
+        "--model",
+        "claude-sonnet-4-6",
+        "--auth-profile",
+        "claude",
+    )
+
+    assert result.returncode != 0
+    assert "only to OpenCode configurations" in result.stderr
+
+
 def test_copies_approved_skill_for_copilot(tmp_path: Path) -> None:
     repository = scaffold(tmp_path)
     skill = create_skill(tmp_path)
