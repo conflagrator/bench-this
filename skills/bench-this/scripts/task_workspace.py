@@ -379,7 +379,8 @@ def _check(data: dict) -> dict:
     ):
         _reject_forbidden_evaluator_techniques(directory)
         _require_group_scoring(directory, label)
-    task_line = next((line for line in manifest.read_text().splitlines() if line.startswith("id:")), "")
+    manifest_lines = manifest.read_text(encoding="utf-8").splitlines()
+    task_line = next((line for line in manifest_lines if line.startswith("id:")), "")
     if task_line.partition(":")[2].strip().strip("'\"") != data["task"]:
         raise WorkspaceError("task manifest ID does not match assigned task")
     worker_bench = Path(data["worker_repository"]) / "benchmarks"

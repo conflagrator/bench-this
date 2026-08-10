@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import REQUIRES_SYMLINKS
+
 from agent_bench.errors import ConfigurationError
 from agent_bench.models import Defaults, HarnessConfig, ImageConfig, ProjectConfig, TaskConfig
 from agent_bench.workspace import (
@@ -57,6 +59,7 @@ def test_copy_contents_ignores_gitkeep_placeholders(tmp_path):
     assert not (destination / "nested/.gitkeep").exists()
 
 
+@REQUIRES_SYMLINKS
 def test_copy_contents_rejects_symlinked_source_directory(tmp_path):
     target = tmp_path / "target"
     target.mkdir()
@@ -188,6 +191,7 @@ def test_stage_home_places_claude_code_config_under_dot_claude(tmp_path):
     assert not (home / ".config/opencode").exists()
 
 
+@REQUIRES_SYMLINKS
 def test_stage_home_rejects_symlinked_auth(tmp_path):
     root = tmp_path / "config"
     (root / "harness").mkdir(parents=True)

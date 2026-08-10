@@ -65,9 +65,12 @@ def export_commit(repository: Path, commit: str, destination: Path) -> None:
     """Export a commit without Git metadata and remove historical benchmark files."""
 
     destination.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(suffix=".tar") as archive:
+    # Windows opens NamedTemporaryFile exclusively, so `git archive` cannot write to
+    # a still-open handle. A scratch directory hands git a closed path on every OS.
+    with tempfile.TemporaryDirectory(prefix="agent-bench-archive-") as scratch:
+        archive_path = Path(scratch) / "export.tar"
         result = subprocess.run(
-            ["git", "archive", "--format=tar", f"--output={archive.name}", commit],
+            ["git", "archive", "--format=tar", f"--output={archive_path}", commit],
             cwd=str(repository),
             capture_output=True,
             text=True,
@@ -76,7 +79,7 @@ def export_commit(repository: Path, commit: str, destination: Path) -> None:
             raise InfrastructureError(
                 f"git archive failed for {commit}: {result.stderr.strip()}"
             )
-        with tarfile.open(archive.name) as tar:
+        with tarfile.open(archive_path) as tar:
             # Validate every member before extraction so a partial unsafe tree is
             # never left behind if a malformed archive path is encountered.
             root = destination.resolve()

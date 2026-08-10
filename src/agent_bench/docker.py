@@ -14,6 +14,22 @@ from .errors import CommandTimeout, InfrastructureError
 from .models import CommandResult
 
 
+# Windows has no numeric user identity, so os.getuid does not exist there. Docker
+# Desktop maps bind-mount ownership back to the host user on that platform, which
+# is what the POSIX UID is for, so pinning a conventional non-root UID keeps the
+# privilege reduction below intact instead of silently falling back to root.
+DEFAULT_CONTAINER_UID = 1000
+DEFAULT_CONTAINER_GID = 1000
+
+
+def container_user() -> str:
+    """Return the numeric `--user` value appropriate for the host platform."""
+
+    if hasattr(os, "getuid"):
+        return f"{os.getuid()}:{os.getgid()}"
+    return f"{DEFAULT_CONTAINER_UID}:{DEFAULT_CONTAINER_GID}"
+
+
 def diagnose_output(stdout: str, stderr: str) -> Optional[str]:
     """Recognize common provider failures without echoing credential-bearing logs."""
 
@@ -123,7 +139,7 @@ class DockerEngine:
             "--security-opt=no-new-privileges",
             "--pids-limit=512",
             "--user",
-            f"{os.getuid()}:{os.getgid()}",
+            container_user(),
             "--workdir",
             workdir,
         ]

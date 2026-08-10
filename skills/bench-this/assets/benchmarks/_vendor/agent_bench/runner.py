@@ -805,7 +805,10 @@ class BenchmarkRunner:
 
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-        temporary.write_text(json.dumps(asdict(receipt), sort_keys=True, indent=2) + "\n")
+        temporary.write_text(
+            json.dumps(asdict(receipt), sort_keys=True, indent=2) + "\n",
+            encoding="utf-8",
+        )
         os.replace(temporary, path)
 
     def validate_task(

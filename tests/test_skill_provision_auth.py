@@ -27,7 +27,10 @@ def run_provision(
     profile: str = "bedrock",
 ) -> subprocess.CompletedProcess[str]:
     environment = os.environ.copy()
+    # Path.home() reads HOME on POSIX and USERPROFILE on Windows, so redirecting
+    # only one of them leaves the profile in the real home on the other platform.
     environment["HOME"] = str(home)
+    environment["USERPROFILE"] = str(home)
     if token is not None:
         environment["AGENT_BENCH_BEDROCK_API_KEY"] = token
     else:

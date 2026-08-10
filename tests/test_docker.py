@@ -2,10 +2,13 @@ import stat
 
 import pytest
 
+from conftest import REQUIRES_POSIX_SHELL
+
 from agent_bench.docker import DockerEngine
 from agent_bench.errors import CommandTimeout
 
 
+@REQUIRES_POSIX_SHELL
 def test_streamed_logs_survive_timeout_and_report_quota(tmp_path):
     """Partial provider output must remain available after forced container removal."""
 
@@ -37,6 +40,7 @@ def test_streamed_logs_survive_timeout_and_report_quota(tmp_path):
     assert stderr.read_text(encoding="utf-8") == "usage limit reached\n"
 
 
+@REQUIRES_POSIX_SHELL
 def test_secret_environment_value_is_not_placed_in_docker_arguments(tmp_path):
     """Forward provider secrets by name so process arguments cannot expose values."""
 

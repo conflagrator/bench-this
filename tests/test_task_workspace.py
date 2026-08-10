@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import POSIX_FILE_MODES, REQUIRES_SYMLINKS
+
 
 SCRIPT = Path("skills/bench-this/scripts/task_workspace.py").resolve()
 
@@ -86,8 +88,9 @@ def test_prepare_creates_deterministic_task_skeleton(repository):
     assert (output / "prompt.md").read_text() == ""
     assert (output / "public-tests/run.sh").read_text() == ""
     assert (output / "hidden-tests/run.sh").read_text() == ""
-    assert (output / "public-tests/run.sh").stat().st_mode & 0o100
-    assert (output / "hidden-tests/run.sh").stat().st_mode & 0o100
+    if POSIX_FILE_MODES:
+        assert (output / "public-tests/run.sh").stat().st_mode & 0o100
+        assert (output / "hidden-tests/run.sh").stat().st_mode & 0o100
     assert (output / "task.yaml").read_text() == (
         "version: 1\n"
         "id: demo\n"
@@ -275,6 +278,7 @@ def test_accept_fails_on_target_drift_and_preserves_workspace(repository):
     assert (repo / "source.txt").read_text() == "user change\n"
 
 
+@REQUIRES_SYMLINKS
 def test_accept_rejects_infrastructure_changes_and_symlinks(repository):
     info = prepare(repository)
     valid_bundle(info)

@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from conftest import POSIX_FILE_MODES, REQUIRES_SYMLINKS
+
 from agent_bench.cli import _login, _narrow_opencode_profile
 from agent_bench.errors import ConfigurationError
 from agent_bench.models import HarnessConfig
@@ -17,6 +19,7 @@ from agent_bench.workspace import (
 )
 
 
+@REQUIRES_SYMLINKS
 def test_narrow_opencode_profile_removes_unrelated_state(tmp_path):
     """Keep only the selected provider while deleting caches and plugin symlinks."""
 
@@ -94,9 +97,10 @@ def test_bedrock_profile_injects_token_without_staging_secret_file(tmp_path):
     profile = store_bedrock_api_key("bedrock", "fixture-token", auth_root)
     config = bedrock_config(tmp_path)
 
-    assert profile.stat().st_mode & 0o777 == 0o700
     credential = profile / BEDROCK_CREDENTIALS_FILE
-    assert credential.stat().st_mode & 0o777 == 0o600
+    if POSIX_FILE_MODES:
+        assert profile.stat().st_mode & 0o777 == 0o700
+        assert credential.stat().st_mode & 0o777 == 0o600
     assert auth_environment(config, auth_root) == {
         BEDROCK_TOKEN_ENVIRONMENT_VARIABLE: "fixture-token"
     }

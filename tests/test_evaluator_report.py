@@ -89,7 +89,7 @@ def test_summary_reports_deterministic_group_completion(tmp_path) -> None:
     write_summary(path, "experiment-one", rows)
     write_summary(path, "experiment-two", rows)
 
-    summary = path.read_text()
+    summary = path.read_text(encoding="utf-8")
     assert summary.count("# Benchmark summary") == 1
     assert summary.count("## Experiment `experiment-") == 2
     assert summary.index("`experiment-one`") < summary.index("`experiment-two`")
@@ -138,6 +138,6 @@ def test_summary_omits_cache_hit_rate_without_cached_input(tmp_path) -> None:
         ],
     )
 
-    summary = path.read_text()
+    summary = path.read_text(encoding="utf-8")
 
     assert "| 120 | 100 | 0 | 20 | — | — |" in summary
