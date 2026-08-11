@@ -464,8 +464,8 @@ evaluator performance.
   protocol, and command reference
 - [configuration.md](skills/bench-this/references/configuration.md) — treatments,
   authentication, and overlays
-- [reasoning-effort.md](skills/bench-this/references/reasoning-effort.md) —
-  harness-specific reasoning controls
+- [reasoning-effort.md](skills/bench-this/references/configuration/treatments/reasoning-effort.md) —
+  reasoning-effort treatment policy and harness-specific controls
 - [task-agent.md](skills/bench-this/references/task-agent.md) — worker isolation and
   task-authoring handoff contract
 - [task-verifier.md](skills/bench-this/references/task-verifier.md) — narrow read-only
