@@ -192,7 +192,9 @@ python <skill-directory>/scripts/scaffold.py .
 
 Invoke `benchmarks/run.py` directly. It is executable and vendors its Python dependencies, so
 wrapping it in the target project's environment manager is unnecessary and can select the wrong host
-interpreter.
+interpreter. `python benchmarks/run.py <command>` is equivalent and is required on Windows, where
+the shebang is ignored and `./benchmarks/run.py` reaches the Python app-execution alias instead.
+Naming the interpreter is not an environment manager, so it does not conflict with the rule above.
 
 Results are written under `benchmarks/results/`. Strict task pass/fail remains the primary result;
 the summary also aggregates deterministic public requirement-group completion. Treat evaluator exit

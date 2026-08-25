@@ -147,6 +147,15 @@ Before spending model tokens, the agent runs these deterministic checks:
 ./benchmarks/run.py validate-tasks --jobs <n>
 ```
 
+On Windows, invoke the interpreter explicitly — `python benchmarks/run.py validate` — because the
+shebang is ignored and `./benchmarks/run.py` reaches the Python app-execution alias. Both forms are
+otherwise equivalent, and neither wraps the runner in a project environment manager.
+
+Validation can run for hours and setup dominates that time, so launch long sweeps detached and poll
+the receipts under `benchmarks/results/validation/` rather than waiting on the shell call. See
+`skills/bench-this/references/setup.md` for the launch commands, polling, and how to reap containers
+orphaned by an interrupted run.
+
 These commands answer three different questions:
 
 1. **Is the benchmark well formed?** `validate` checks manifests, IDs, paths, and supported

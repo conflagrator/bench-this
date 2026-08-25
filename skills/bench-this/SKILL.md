@@ -211,18 +211,25 @@ independent approved task to its own task agent.
    keep the scaffold's harness installation unless the user selected a different harness explicitly.
    Require a task agent to report a task-specific image requirement instead of introducing one. The
    v1 project format has one image and one setup command.
-6. Run `./benchmarks/run.py validate`, then `./benchmarks/run.py build`. Invoke the self-contained
-   runner directly; do not wrap it in the target project's `uv`, Poetry, npm, or other environment
-   manager.
+6. Run `python benchmarks/run.py validate`, then `python benchmarks/run.py build`. Invoke the
+   self-contained runner directly; do not wrap it in the target project's `uv`, Poetry, npm, or
+   another environment manager. Naming the interpreter is not such a wrapper, and
+   `./benchmarks/run.py` does not work on Windows, where the shebang is ignored and the call reaches
+   the Python app-execution alias instead.
 7. You own task validation, and the user's approval to create the tasks already authorizes it. Do
    not ask the user to run validation or approve its concurrency. Inspect host and Docker CPU and
    memory when possible, then follow the validation job guidance in `references/setup.md`. Run
-   `./benchmarks/run.py validate-tasks --jobs <n>` with the selected bounded concurrency, using its
-   default of three when capacity cannot be determined. Do not launch separate parallel shell
-   commands; the runner owns concurrency, isolated logs, and receipts. Set the shell-tool timeout to
-   exactly `14400000` milliseconds (four hours) for every `validate-tasks` or `validate-task`
-   command. Never shorten this outer timeout based on task count, concurrency, expected duration, or
-   observed progress; the runner's phase-level timeouts remain authoritative.
+   `python benchmarks/run.py validate-tasks --jobs <n>` with the selected bounded concurrency, using
+   its default of three when capacity cannot be determined. Do not launch separate parallel shell
+   commands; the runner owns concurrency, isolated logs, and receipts.
+
+   Validation routinely outruns any shell-tool timeout you can set, so **launch it detached and
+   poll** rather than waiting on the call. A single setup phase can take twenty minutes or more, and
+   validation runs setup twice per task. Killing the shell call does not stop the run: it orphans
+   containers that then compete with whatever you start next. See `references/setup.md` for the
+   launch commands, the polling loop, and the orphan cleanup. Never shorten the runner's own
+   phase-level timeouts based on task count, concurrency, expected duration, or observed progress;
+   those remain authoritative.
 
    Do not consider the benchmark complete until every durable receipt has terminal status
    `validated`, passed setup for both phases, base evaluator exit 1, and reference evaluator exit 0.

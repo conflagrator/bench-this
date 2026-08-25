@@ -290,6 +290,9 @@ repository:
 ./benchmarks/run.py validate-task <task-id>
 ```
 
+On Windows use `python benchmarks/run.py <command>`; the shebang is ignored there and
+`./benchmarks/run.py` reaches the Python app-execution alias instead.
+
 A successful E2E verification requires behavioral base-fail/reference-pass validation;
 passing CLI commands alone is not sufficient. Keep diagnostic logs in `log_dir`, outside
 the user-provided repository. A disposable fixture is reserved for smoke tests that
