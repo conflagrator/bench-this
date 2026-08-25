@@ -6,15 +6,45 @@ from pathlib import Path
 import pytest
 
 from agent_bench.docker import DockerEngine, Mount
+from agent_bench.workspace import prepare_evaluator_workspace, remove_tree
 
 
 IMAGE = os.environ.get("AGENT_BENCH_TEST_IMAGE", "project-agent-benchmark-smoke")
 
-
-@pytest.mark.skipif(
+REQUIRES_DOCKER = pytest.mark.skipif(
     os.environ.get("AGENT_BENCH_DOCKER_TESTS") != "1",
     reason="set AGENT_BENCH_DOCKER_TESTS=1 to exercise the local Docker daemon",
 )
+
+#: A package manager linking workspace packages produces exactly this shape, and
+#: it is what Windows materializes as an untraversable reparse point.
+LINKED_WORKSPACE = (
+    "set -eu; cd /workspace; mkdir -p pkg/src node_modules/@scope; "
+    "echo 'export const x = 1;' > pkg/src/index.ts; echo dot > .dotfile; "
+    "ln -s ../../pkg node_modules/@scope/pkg"
+)
+
+
+@REQUIRES_DOCKER
+def test_installed_workspace_is_removable_after_a_container_links_into_it(tmp_path: Path):
+    """`shutil.rmtree` cannot delete container-created links on Windows."""
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    engine = DockerEngine()
+
+    created = engine.run(
+        IMAGE, ["/bin/sh", "-lc", LINKED_WORKSPACE], [Mount(workspace, "/workspace")], {}, 60
+    )
+    assert created.returncode == 0, created.stderr
+
+    remove_tree(workspace)
+
+    assert not workspace.exists()
+
+
+
+@REQUIRES_DOCKER
 def test_hidden_tests_are_mounted_only_after_solver_exit(tmp_path: Path):
     """Prove the real solver mount cannot see files introduced for evaluation."""
 

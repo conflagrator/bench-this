@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import subprocess
 import sys
@@ -9,6 +10,15 @@ from conftest import POSIX_FILE_MODES, REQUIRES_SYMLINKS
 
 
 SCRIPT = Path("skills/bench-this/scripts/task_workspace.py").resolve()
+
+
+def load_task_workspace():
+    """Import the standalone script so its helpers can be exercised directly."""
+
+    spec = importlib.util.spec_from_file_location("task_workspace", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def git(repo: Path, *args: str) -> str:
@@ -46,6 +56,23 @@ def repository(tmp_path):
     (benchmark / "setup.sh").write_text("setup\n")
     (repo / "sentinel.txt").write_text("untracked\n")
     return repo, base, reference
+
+
+@pytest.fixture(autouse=True)
+def scratch_inside_tmp_path(tmp_path, monkeypatch):
+    """Keep prepared scratch workspaces inside the test's own temporary directory.
+
+    `prepare` deliberately outlives the command that creates it, so every test
+    that does not go on to `discard` leaks a git clone plus two worktrees into the
+    system temp directory. Several hundred had accumulated there across suite
+    runs. The script resolves its default scratch root through `tempfile`, which
+    honors these variables, and pytest removes `tmp_path` itself.
+    """
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    for variable in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.setenv(variable, str(scratch))
 
 
 def prepare(repository, task="demo"):
@@ -332,3 +359,43 @@ def test_discard_requires_exact_marker(tmp_path):
     result = run("discard", arbitrary, check=False)
     assert result.returncode == 2
     assert arbitrary.exists()
+
+
+def test_discard_removes_the_scratch_workspace(repository):
+    """Deletion goes through the resilient path, not a bare `shutil.rmtree`.
+
+    A scratch bundle holds git worktrees and can hold a container-installed tree,
+    both of which defeat `shutil.rmtree` on Windows -- observed as `[WinError 3]`
+    on a deep path and `[WinError 1920]` on a container-created link.
+    """
+
+    info = prepare(repository)
+    scratch = Path(info["scratch"])
+    assert scratch.is_dir()
+
+    result = run("discard", scratch)
+
+    assert json.loads(result.stdout)["discarded"] is True
+    assert not scratch.exists()
+
+
+def test_scratch_removal_survives_an_unavailable_platform_helper(tmp_path, monkeypatch):
+    """Even a missing `cmd` must fall through rather than propagate."""
+
+    module = load_task_workspace()
+    monkeypatch.setattr(module.os, "name", "nt")
+    invocations = []
+
+    def unavailable(args, **kwargs):
+        invocations.append(args)
+        raise FileNotFoundError("cmd is not available")
+
+    monkeypatch.setattr(module.subprocess, "run", unavailable)
+    target = tmp_path / "scratch" / "nested"
+    target.mkdir(parents=True)
+    (target / "file.txt").write_text("content\n", encoding="utf-8")
+
+    module._remove_tree(tmp_path / "scratch")
+
+    assert invocations == [["cmd", "/c", "rmdir", "/s", "/q", str(tmp_path / "scratch")]]
+    assert not (tmp_path / "scratch").exists()

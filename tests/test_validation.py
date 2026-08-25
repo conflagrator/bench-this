@@ -117,7 +117,15 @@ def test_validation_receipt_schema_and_phase_contract(tmp_path):
     latest = json.loads((runner.project.benchmark_dir / "results/validation/demo/latest.json").read_text())
     assert latest["version"] == 1 and latest["image"]["id"].startswith("sha256:")
     assert not any("hidden-tests" in value for value in latest["base"]["logs"].values())
-    expected_phases = {"workspace", "setup", "public_evaluator", "hidden_evaluator"}
+    # `workspace_cleanup` is recorded too: discarding an installed tree runs for
+    # minutes between phases, and previously nothing accounted for that time.
+    expected_phases = {
+        "workspace",
+        "setup",
+        "public_evaluator",
+        "hidden_evaluator",
+        "workspace_cleanup",
+    }
     assert set(latest["base"]["phase_durations"]) == expected_phases
     assert set(latest["reference"]["phase_durations"]) == expected_phases
     assert all(value >= 0 for value in latest["base"]["phase_durations"].values())
@@ -213,7 +221,7 @@ def test_setup_timeout_writes_infrastructure_receipt(tmp_path):
     assert receipt.status == "infrastructure_error"
     assert receipt.error_category == "timeout"
     assert receipt.base.setup == "timed_out"
-    assert set(receipt.base.phase_durations) == {"workspace", "setup"}
+    assert set(receipt.base.phase_durations) == {"workspace", "setup", "workspace_cleanup"}
     assert receipt.reference.evaluator_exit is None
 
 

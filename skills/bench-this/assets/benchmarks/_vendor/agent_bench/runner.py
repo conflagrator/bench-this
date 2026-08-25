@@ -34,6 +34,7 @@ from .report import append_result, write_summary
 from .workspace import (
     auth_environment,
     export_commit,
+    installed_workspace,
     prepare_evaluator_workspace,
     prepare_workspace,
     public_test_mutations,
@@ -372,7 +373,11 @@ class BenchmarkRunner:
         if progress is not None:
             progress("started")
         try:
-            with tempfile.TemporaryDirectory(prefix="agent-bench-run-") as temp:
+            # Holds the installed workspace, so cleanup must tolerate the links a
+            # container-side package manager leaves behind. See `remove_tree`.
+            # `phase_durations` is handed to the RunResult below by reference, so
+            # the cleanup time recorded on the way out still reaches the caller.
+            with installed_workspace("agent-bench-run-", phase_durations) as temp:
                 temp_root = Path(temp)
                 home = temp_root / "home"
                 workspace = temp_root / "workspace"
@@ -859,7 +864,9 @@ class BenchmarkRunner:
                         ),
                     }
                 )
-                with tempfile.TemporaryDirectory(prefix=f"agent-bench-{label}-") as temp:
+                with installed_workspace(
+                    f"agent-bench-{label}-", phase.phase_durations
+                ) as temp:
                     workspace = Path(temp) / "workspace"
                     phase_started = time.monotonic()
                     try:
@@ -927,6 +934,10 @@ class BenchmarkRunner:
                     )
                     phase.evaluator_exit = result.returncode
                     self._write_receipt(receipt_path, receipt)
+                # Rewritten once the tree is gone: discarding an installed
+                # workspace runs for minutes, and the receipt written above
+                # cannot carry a duration that is still being spent.
+                self._write_receipt(receipt_path, receipt)
             hidden_valid = (
                 receipt.base.evaluator_exit == 1 and receipt.reference.evaluator_exit == 0
             )

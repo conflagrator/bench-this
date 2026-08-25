@@ -5,18 +5,72 @@ import pytest
 
 from conftest import REQUIRES_SYMLINKS
 
+from agent_bench import workspace as workspace_module
 from agent_bench.errors import ConfigurationError
 from agent_bench.models import Defaults, HarnessConfig, ImageConfig, ProjectConfig, TaskConfig
 from agent_bench.workspace import (
     PUBLIC_TESTS_WORKSPACE_DIRECTORY,
     copy_contents,
     export_commit,
+    installed_workspace,
     prepare_workspace,
     public_test_mutations,
     public_test_snapshot,
+    remove_tree,
     stage_public_tests,
     stage_home,
 )
+
+
+def test_installed_workspace_creates_and_removes_its_directory():
+    with installed_workspace("agent-bench-fixture-") as temp:
+        created = Path(temp)
+        assert created.is_dir()
+        (created / "nested").mkdir()
+        (created / "nested" / "file.txt").write_text("content\n", encoding="utf-8")
+
+    assert not created.exists()
+
+
+def test_workspace_removal_uses_the_windows_helper_and_never_raises(tmp_path, monkeypatch):
+    """A failed cleanup must not fail a run whose measured phases already passed.
+
+    Exercised on every platform by forcing the Windows branch: `shutil.rmtree`
+    cannot delete the reparse points Docker Desktop creates for container-made
+    links, so removal shells out first, and even an unavailable helper has to
+    fall through rather than propagate.
+    """
+
+    monkeypatch.setattr(workspace_module.os, "name", "nt")
+    invocations = []
+
+    def unavailable(args, **kwargs):
+        invocations.append(args)
+        raise FileNotFoundError("cmd is not available")
+
+    monkeypatch.setattr(workspace_module.subprocess, "run", unavailable)
+    target = tmp_path / "tree" / "nested"
+    target.mkdir(parents=True)
+    (target / "file.txt").write_text("content\n", encoding="utf-8")
+
+    remove_tree(tmp_path / "tree")
+
+    assert invocations == [["cmd", "/c", "rmdir", "/s", "/q", str(tmp_path / "tree")]]
+    assert not (tmp_path / "tree").exists()
+
+
+def test_installed_workspace_reports_the_body_error_not_a_cleanup_error(monkeypatch):
+    """The failure a caller cares about must survive an unremovable directory."""
+
+    monkeypatch.setattr(
+        workspace_module.shutil,
+        "rmtree",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError(22, "cannot access")),
+    )
+
+    with pytest.raises(ValueError, match="body failed"):
+        with installed_workspace("agent-bench-fixture-"):
+            raise ValueError("body failed")
 
 
 def git(repo: Path, *args: str) -> str:

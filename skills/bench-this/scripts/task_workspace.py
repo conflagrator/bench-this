@@ -32,6 +32,36 @@ class WorkspaceError(RuntimeError):
     """Report a fail-closed workspace lifecycle error without a traceback."""
 
 
+def _remove_tree(path: Path) -> None:
+    """Delete a scratch tree that may hold container-created links or deep paths.
+
+    A scratch bundle can contain a workspace a container installed into. On
+    Windows, Docker Desktop materializes the links a package manager creates as
+    reparse points that Windows does not present as symlinks, so `shutil.rmtree`
+    recurses into them and fails with `[WinError 1920]`; deep worktree paths
+    similarly fail with `[WinError 3]`. `rmdir /s /q` handles both without
+    following the links. Mirrors `agent_bench.workspace.remove_tree`, which this
+    standalone script cannot import.
+    """
+
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["cmd", "/c", "rmdir", "/s", "/q", str(path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except OSError:
+            # An unavailable helper still leaves the fallback below.
+            pass
+    try:
+        shutil.rmtree(path, ignore_errors=True)
+    except OSError:
+        pass
+
+
 def _git(repo: Path, *args: str, check: bool = True) -> bytes:
     result = subprocess.run(
         ["git", "-C", str(repo), *args], capture_output=True, check=False
@@ -238,7 +268,7 @@ def prepare(repo: Path, task: str, base: str, reference: str, scratch_root: Path
             "scratch": str(root),
         }
     except Exception:
-        shutil.rmtree(root, ignore_errors=True)
+        _remove_tree(root)
         raise
 
 
@@ -437,7 +467,7 @@ def accept(root: Path) -> dict:
 
 def discard(root: Path) -> dict:
     data = _load_scratch(root)
-    shutil.rmtree(data["scratch"])
+    _remove_tree(Path(data["scratch"]))
     return {"discarded": True, "scratch": data["scratch"]}
 
 

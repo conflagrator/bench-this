@@ -1,13 +1,15 @@
 """Create sanitized historical workspaces and disposable harness homes."""
 
+import contextlib
 import json
 import os
 import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Iterator, Optional
 
 from .config import AMAZON_BEDROCK_PROVIDER, CLAUDE_CODE_HARNESS, COPILOT_HARNESS
 from .errors import ConfigurationError, InfrastructureError
@@ -20,6 +22,79 @@ BEDROCK_TOKEN_ENVIRONMENT_VARIABLE = "AWS_BEARER_TOKEN_BEDROCK"
 # Claude Code resolves its state from HOME, so the profile mirrors the real
 # layout and the runner copies it straight into the disposable home.
 CLAUDE_CODE_CREDENTIALS_FILE = Path(".claude") / ".credentials.json"
+
+
+def remove_tree(path: Path) -> None:
+    """Delete a tree that may hold container-created links, without ever raising.
+
+    A package manager run inside the container links workspace packages as
+    directory symlinks, for example `node_modules/@scope/<pkg>` -> `../../<pkg>`.
+    Docker Desktop materializes those on NTFS as reparse points carrying the Linux
+    symlink tag 0xa000001d, which Windows does not present as a symlink. Measured
+    on such an entry: `st_reparse_tag` is 0xa000001d, `os.path.islink()` is False,
+    `stat.S_ISDIR` on the lstat mode is True, and the mode is 0o40777. `shutil` and
+    `os.scandir` branch on exactly that view, so `shutil.rmtree` treats the link as
+    a real directory, recurses into it, and fails with
+
+        OSError: [WinError 1920] ... node_modules\\@scope\\pkg
+
+    `rmdir /s /q` deletes reparse points without following them and cleared the
+    same tree where `rmtree` raised, so it runs first on Windows. Removal is
+    best-effort by design: losing a temporary directory must never fail a run
+    whose measured phases already completed.
+    """
+
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["cmd", "/c", "rmdir", "/s", "/q", str(path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except OSError:
+            # An unavailable helper still leaves the fallback below, and a
+            # best-effort removal must not raise on the way to it.
+            pass
+    try:
+        shutil.rmtree(path, ignore_errors=True)
+    except OSError:
+        # `ignore_errors` already absorbs the walk, so reaching this means
+        # something stranger. Cleanup runs in a `finally`, where raising would
+        # replace the caller's real failure with this one -- which is how a
+        # passing phase came to be reported as an infrastructure error.
+        pass
+
+
+@contextlib.contextmanager
+def installed_workspace(
+    prefix: str,
+    durations: Optional[Dict[str, float]] = None,
+    key: str = "workspace_cleanup",
+) -> Iterator[str]:
+    """Yield a temporary directory able to survive holding an installed tree.
+
+    `tempfile.TemporaryDirectory` cleans up with `shutil.rmtree`, so its
+    `__exit__` raises on the tree described in `remove_tree`. That exception
+    escaped after a phase had already succeeded, which recorded a fully passing
+    base phase as an `infrastructure_error` with the reference phase never
+    starting.
+
+    Discarding an installed dependency tree is not free -- measured against a
+    real 888-package workspace on a busy Windows host it ran for minutes, between
+    phases, where no phase duration accounted for it and the run simply looked
+    stalled. Pass `durations` to record it alongside the measured phases.
+    """
+
+    temp = tempfile.mkdtemp(prefix=prefix)
+    try:
+        yield temp
+    finally:
+        started = time.monotonic()
+        remove_tree(Path(temp))
+        if durations is not None:
+            durations[key] = time.monotonic() - started
 
 
 def _reject_symlinks(root: Path, label: str) -> None:

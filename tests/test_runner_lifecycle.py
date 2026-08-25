@@ -185,6 +185,7 @@ def test_preflight_happens_before_source_and_hidden_tests_follow_solver(tmp_path
     assert result.public_test_deleted_files == []
     assert result.solver_duration_seconds == 0.2
     assert set(result.phase_durations) == {
+        "workspace_cleanup",
         "preflight",
         "workspace",
         "solver_setup",
