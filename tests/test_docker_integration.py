@@ -44,6 +44,40 @@ def test_installed_workspace_is_removable_after_a_container_links_into_it(tmp_pa
 
 
 @REQUIRES_DOCKER
+def test_evaluator_workspace_copy_preserves_container_created_links(tmp_path: Path):
+    """The copy has to reproduce links the host cannot even read."""
+
+    candidate = tmp_path / "candidate"
+    destination = tmp_path / "evaluator"
+    candidate.mkdir()
+    engine = DockerEngine()
+    created = engine.run(
+        IMAGE, ["/bin/sh", "-lc", LINKED_WORKSPACE], [Mount(candidate, "/workspace")], {}, 60
+    )
+    assert created.returncode == 0, created.stderr
+
+    prepare_evaluator_workspace(candidate, destination, engine, IMAGE, 300)
+
+    # Only a container can read the result back, for the same reason.
+    verified = engine.run(
+        IMAGE,
+        [
+            "/bin/sh",
+            "-lc",
+            "set -eu; test \"$(readlink /workspace/node_modules/@scope/pkg)\" = ../../pkg; "
+            "test \"$(cat /workspace/node_modules/@scope/pkg/src/index.ts)\" "
+            "= 'export const x = 1;'; test -f /workspace/.dotfile",
+        ],
+        [Mount(destination, "/workspace", readonly=True)],
+        {},
+        60,
+    )
+    assert verified.returncode == 0, verified.stderr
+    remove_tree(candidate)
+    remove_tree(destination)
+
+
+@REQUIRES_DOCKER
 def test_container_may_chmod_a_host_written_file(tmp_path: Path):
     """Package managers chmod files they did not create; the runner must allow it."""
 

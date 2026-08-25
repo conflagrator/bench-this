@@ -12,11 +12,29 @@ from pathlib import Path
 from typing import Dict, Iterator, Optional
 
 from .config import AMAZON_BEDROCK_PROVIDER, CLAUDE_CODE_HARNESS, COPILOT_HARNESS
+from .docker import DockerEngine, Mount
 from .errors import ConfigurationError, InfrastructureError
 from .models import HarnessConfig, ProjectConfig, TaskConfig
 
 
 PUBLIC_TESTS_WORKSPACE_DIRECTORY = ".agent-bench-public-tests"
+
+# Streaming the tree through `tar` rather than copying entry by entry, measured
+# against a real 237709-file, 1.9 GB installed workspace on a Docker Desktop bind
+# mount: `cp -a` moved 29 files/s where `tar` moved 46, i.e. 138 minutes against
+# 87 for the whole tree. The list comes from `find` so only the top-level entries
+# are archived, never `.` itself: the destination is a host-provided directory
+# whose mode and timestamps the container may not be able to set.
+#
+# `sh` has no `pipefail`, and a pipeline reports only its last command, so a
+# failure in the reading `tar` would otherwise be silently discarded. The
+# sentinel makes it visible.
+COPY_TREE_COMMAND = (
+    "set -eu; cd /source; "
+    "{ find . -mindepth 1 -maxdepth 1 -printf '%P\\n' | tar -cf - -T - "
+    "|| echo failed > /tmp/source.failed; } | tar -C /destination -xf -; "
+    "if [ -f /tmp/source.failed ]; then echo 'reading the candidate tree failed' >&2; exit 1; fi"
+)
 BEDROCK_CREDENTIALS_FILE = Path("credentials.json")
 BEDROCK_TOKEN_ENVIRONMENT_VARIABLE = "AWS_BEARER_TOKEN_BEDROCK"
 # Claude Code resolves its state from HOME, so the profile mirrors the real
@@ -199,12 +217,51 @@ def stage_public_tests(task: TaskConfig, destination: Path) -> None:
     copy_contents(task.public_tests_directory, public_tests, "public_tests_directory")
 
 
-def prepare_evaluator_workspace(candidate: Path, destination: Path) -> None:
-    """Create a disposable candidate copy for isolated evaluator setup."""
+def prepare_evaluator_workspace(
+    candidate: Path,
+    destination: Path,
+    docker: DockerEngine,
+    image: str,
+    timeout_seconds: int,
+) -> None:
+    """Create a disposable candidate copy for isolated evaluator setup.
 
-    # Preserve links rather than following a solver-created link outside the workspace.
-    shutil.copytree(candidate, destination, symlinks=True)
-    shutil.rmtree(destination / PUBLIC_TESTS_WORKSPACE_DIRECTORY, ignore_errors=True)
+    The copy runs inside the container, because the candidate tree has had setup
+    run in it and therefore holds whatever links the project's package manager
+    created. `shutil.copytree(symlinks=True)` cannot reproduce those on Windows:
+    against a container-created `node_modules/@scope/pkg`, `DirEntry.is_symlink()`
+    reports False so copytree declines to copy it as a link, every way of opening
+    the entry then fails with `[WinError 1920]`, and `os.readlink` reports "not a
+    symbolic link", so the host cannot even recover the link target. See
+    `remove_tree` for why Windows presents the entry that way.
+
+    Copying with the same tool that created the tree also keeps the evaluator
+    workspace identical on every host, which a host-side copy did not: ownership
+    and link resolution would otherwise differ by platform inside a measurement
+    the benchmark is supposed to hold constant.
+
+    `timeout_seconds` needs to exceed the project's setup budget rather than
+    match it. Measured on one real project, a cold install wrote the tree in
+    3590 s while copying it back took an estimated 5200 s: traversing 237709
+    files over a bind mount costs more than creating them did, because the
+    install streams downloads while the copy pays a per-file round trip in both
+    directions. Sizing this to the setup timeout would have failed the copy on a
+    project whose setup fits comfortably inside its own budget.
+    """
+
+    destination.mkdir(parents=True, exist_ok=True)
+    result = docker.run(
+        image,
+        ["/bin/sh", "-lc", COPY_TREE_COMMAND],
+        [Mount(candidate, "/source", True), Mount(destination, "/destination")],
+        {},
+        timeout_seconds,
+        workdir="/",
+    )
+    if result.returncode:
+        detail = result.stderr.strip() or result.stdout.strip() or "no output"
+        raise InfrastructureError(f"copying the candidate workspace failed: {detail}")
+    remove_tree(destination / PUBLIC_TESTS_WORKSPACE_DIRECTORY)
 
 
 def public_test_snapshot(task: TaskConfig, workspace: Path) -> Dict[str, bytes]:

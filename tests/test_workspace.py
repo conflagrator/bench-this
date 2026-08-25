@@ -6,13 +6,21 @@ import pytest
 from conftest import REQUIRES_SYMLINKS
 
 from agent_bench import workspace as workspace_module
-from agent_bench.errors import ConfigurationError
-from agent_bench.models import Defaults, HarnessConfig, ImageConfig, ProjectConfig, TaskConfig
+from agent_bench.errors import ConfigurationError, InfrastructureError
+from agent_bench.models import (
+    CommandResult,
+    Defaults,
+    HarnessConfig,
+    ImageConfig,
+    ProjectConfig,
+    TaskConfig,
+)
 from agent_bench.workspace import (
     PUBLIC_TESTS_WORKSPACE_DIRECTORY,
     copy_contents,
     export_commit,
     installed_workspace,
+    prepare_evaluator_workspace,
     prepare_workspace,
     public_test_mutations,
     public_test_snapshot,
@@ -71,6 +79,66 @@ def test_installed_workspace_reports_the_body_error_not_a_cleanup_error(monkeypa
     with pytest.raises(ValueError, match="body failed"):
         with installed_workspace("agent-bench-fixture-"):
             raise ValueError("body failed")
+
+
+class RecordingDocker:
+    """Emulate the container-side copy the evaluator workspace now goes through."""
+
+    def __init__(self, returncode=0, stderr=""):
+        self.calls = []
+        self.returncode = returncode
+        self.stderr = stderr
+
+    def run(self, image, command, mounts, environment, timeout_seconds, **kwargs):
+        mounts = list(mounts)
+        self.calls.append((image, command, mounts, timeout_seconds, kwargs))
+        if self.returncode == 0:
+            targets = {mount.target: mount.source for mount in mounts}
+            for child in targets["/source"].iterdir():
+                destination = targets["/destination"] / child.name
+                if child.is_dir():
+                    workspace_module.shutil.copytree(child, destination, symlinks=True)
+                else:
+                    workspace_module.shutil.copy2(child, destination)
+        return CommandResult(self.returncode, "", self.stderr, 0.1)
+
+
+def test_evaluator_workspace_is_copied_inside_the_container(tmp_path):
+    """A host copy cannot reproduce links a container-side package manager made."""
+
+    candidate = tmp_path / "candidate"
+    (candidate / "src").mkdir(parents=True)
+    (candidate / "src" / "app.txt").write_text("code\n", encoding="utf-8")
+    public_tests = candidate / PUBLIC_TESTS_WORKSPACE_DIRECTORY
+    public_tests.mkdir()
+    (public_tests / "run.sh").write_text("public tests\n", encoding="utf-8")
+    destination = tmp_path / "evaluator"
+    docker = RecordingDocker()
+
+    prepare_evaluator_workspace(candidate, destination, docker, "fixture-image", 900)
+
+    image, command, mounts, timeout, _ = docker.calls[0]
+    targets = {mount.target: mount for mount in mounts}
+    assert image == "fixture-image"
+    assert targets["/source"].readonly and not targets["/destination"].readonly
+    # Only top-level entries are archived, never "." itself: the destination is
+    # host-provided and the container may not be able to set its mode.
+    assert "-mindepth 1 -maxdepth 1" in command[-1]
+    assert "tar -cf -" in command[-1] and "tar -C /destination -xf -" in command[-1]
+    # The copy is bulk I/O over the tree the install wrote, so it inherits
+    # the project's own setup budget rather than a separate magic number.
+    assert timeout == 900
+    assert (destination / "src" / "app.txt").read_text(encoding="utf-8") == "code\n"
+    assert not (destination / PUBLIC_TESTS_WORKSPACE_DIRECTORY).exists()
+
+
+def test_evaluator_workspace_copy_failure_is_reported(tmp_path):
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    docker = RecordingDocker(returncode=1, stderr="cp: cannot stat")
+
+    with pytest.raises(InfrastructureError, match="cp: cannot stat"):
+        prepare_evaluator_workspace(candidate, tmp_path / "evaluator", docker, "fixture", 900)
 
 
 def git(repo: Path, *args: str) -> str:

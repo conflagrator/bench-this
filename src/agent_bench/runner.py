@@ -48,6 +48,12 @@ from .workspace import (
 
 DEFAULT_JOBS = 3
 
+# Copying the candidate workspace back out costs more than the setup that created
+# it: measured on one real project, a 3590 s install produced a tree that took an
+# estimated 5200 s to copy over the same bind mount. The copy budget therefore
+# scales with the setup budget rather than matching it.
+EVALUATOR_COPY_TIMEOUT_FACTOR = 2
+
 _VALIDATION_INFRASTRUCTURE_PATTERNS = (
     ("missing module", re.compile(r"(?im)^\s*(?:error:\s*)?cannot find module\b")),
     ("unresolved import", re.compile(r"(?im)^\s*(?:error:\s*)?could not resolve\b")),
@@ -517,7 +523,14 @@ class BenchmarkRunner:
                 phase = "evaluator_setup"
                 phase_started = time.monotonic()
                 try:
-                    prepare_evaluator_workspace(workspace, evaluator_workspace)
+                    prepare_evaluator_workspace(
+                        workspace,
+                        evaluator_workspace,
+                        self.docker,
+                        self.project.image.name,
+                        EVALUATOR_COPY_TIMEOUT_FACTOR
+                        * self.project.defaults.setup_timeout_seconds,
+                    )
                     self._setup(
                         evaluator_workspace,
                         log_dir,

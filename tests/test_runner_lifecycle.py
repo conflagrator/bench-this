@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 import threading
 import time
@@ -42,6 +43,17 @@ class FakeDocker:
         self.timeouts.append(timeout_seconds)
         self.calls.append((command, mounts, network, stdout_path, stderr_path, stream_output))
         targets = {mount.target: mount for mount in mounts}
+        if "/source" in targets and "/destination" in targets:
+            # The evaluator workspace is copied inside the container so links a
+            # package manager created survive; emulate the copy it performs.
+            assert targets["/source"].readonly
+            shutil.copytree(
+                targets["/source"].source,
+                targets["/destination"].source,
+                symlinks=True,
+                dirs_exist_ok=True,
+            )
+            return CommandResult(0, "", "", 0.1)
         if any("BENCH_PREFLIGHT_OK" in part for part in command):
             assert set(targets) == {"/workspace", "/home/bench"}
             assert not any("repo" in str(mount.source) for mount in mounts)
@@ -196,19 +208,25 @@ def test_preflight_happens_before_source_and_hidden_tests_follow_solver(tmp_path
     }
     assert result.phase_durations["solver"] == 0.2
     assert progress == ["started", "solving", "evaluating"]
+    # Index 3 is the container-side copy of the candidate workspace, which runs
+    # unnetworked and streams nothing because it produces no diagnostic output.
     assert [call[2] for call in docker.calls] == [
         "bridge",
         "bridge",
         "bridge",
+        None,
         "bridge",
         "none",
         "none",
     ]
-    assert docker.timeouts == [180, 300, None, 300, 5, 5]
-    assert all(call[3] is not None and call[4] is not None and call[5] for call in docker.calls)
+    # The copy gets more than the setup budget: traversing the tree costs more
+    # than creating it did. See EVALUATOR_COPY_TIMEOUT_FACTOR.
+    assert docker.timeouts == [180, 300, None, 600, 300, 5, 5]
+    logged = [call for index, call in enumerate(docker.calls) if index != 3]
+    assert all(call[3] is not None and call[4] is not None and call[5] for call in logged)
     solver_mounts = {mount.target: mount.source for mount in docker.calls[2][1]}
-    evaluator_setup_mounts = {mount.target: mount.source for mount in docker.calls[3][1]}
-    public_evaluator_mounts = {mount.target: mount.source for mount in docker.calls[4][1]}
+    evaluator_setup_mounts = {mount.target: mount.source for mount in docker.calls[4][1]}
+    public_evaluator_mounts = {mount.target: mount.source for mount in docker.calls[5][1]}
     assert solver_mounts["/workspace"] != evaluator_setup_mounts["/workspace"]
     assert public_evaluator_mounts["/workspace"] == evaluator_setup_mounts["/workspace"]
 
