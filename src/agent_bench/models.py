@@ -50,6 +50,14 @@ class ValidationReceipt:
     reference: ValidationPhase
     receipt_path: Optional[str] = None
     error_category: Optional[str] = None
+    #: The exception's own message and type. `error_category` records only which
+    #: bucket a failure fell into, which cannot distinguish a failed workspace
+    #: cleanup from a failed container start; both arrive as "infrastructure".
+    error: Optional[str] = None
+    error_type: Optional[str] = None
+    #: The phase that was running when the failure arrived, so a receipt shows
+    #: where execution stopped even when the exception escaped between phases.
+    error_phase: Optional[str] = None
 
 
 @dataclass(frozen=True)

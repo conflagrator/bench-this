@@ -232,6 +232,63 @@ def test_lifecycle_failures_keep_their_phase(phase, error, expected):
     assert BenchmarkRunner._failure_kind(error, phase) == expected
 
 
+def test_unexpected_cell_failure_becomes_a_row_instead_of_aborting_the_sweep(
+    tmp_path, monkeypatch
+):
+    """An escaping exception reaches `future.result()` and abandons the rest of the matrix.
+
+    Every remaining cell would be discarded over one bad cell, which for a sweep
+    whose setup phases run in the tens of minutes means throwing away hours.
+    """
+
+    project = ProjectConfig(
+        root=tmp_path,
+        benchmark_dir=tmp_path / "benchmarks",
+        image=ImageConfig("fixture", tmp_path / "benchmarks" / "Dockerfile"),
+        setup_command="setup",
+        defaults=Defaults(None, 5, 1),
+    )
+    task = TaskConfig(
+        root=tmp_path / "task",
+        id="demo",
+        base_commit="a" * 40,
+        reference_commit="b" * 40,
+        prompt_path=tmp_path / "task" / "prompt.md",
+        public_directory=tmp_path / "task" / "public",
+        hidden_tests_directory=tmp_path / "task" / "hidden-tests",
+        test_command="/bin/sh /evaluator/run.sh",
+        solver_timeout_seconds=None,
+        requirement_groups=["hidden-edge"],
+        public_tests_directory=tmp_path / "task" / "public-tests",
+        public_test_command="/bin/sh /public-tests/run.sh /workspace",
+        public_test_groups=["public-basic"],
+    )
+    config = HarnessConfig(
+        root=tmp_path / "config",
+        id="copilot",
+        harness="copilot",
+        model="gpt-fixed",
+        harness_config=tmp_path / "config" / "harness",
+        workspace_config=tmp_path / "config" / "workspace",
+        auth_profile="work",
+        arguments=[],
+    )
+    runner = BenchmarkRunner(project, docker=FakeDocker(), auth_root=tmp_path / "auth")
+    monkeypatch.setattr(
+        "agent_bench.runner.stage_home",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError(22, "cannot access")),
+    )
+
+    result = runner.run_one(task, config, 1)
+
+    assert result.passed is False
+    assert result.failure_kind == "infrastructure"
+    assert "OSError" in result.error and "cannot access" in result.error
+    assert Path(result.log_directory, "error.txt").read_text(encoding="utf-8").count(
+        "OSError"
+    )
+
+
 def test_digests_change_with_effective_inputs(tmp_path):
     from agent_bench.identity import configuration_digest, task_digest
 

@@ -21,6 +21,7 @@ from .config import (
 from .docker import DockerEngine, Mount
 from .errors import BenchmarkError, ConfigurationError, InfrastructureError
 from .harnesses import adapter_for
+from .models import ValidationReceipt
 from .runner import DEFAULT_JOBS, BenchmarkRunner
 from .scaffold import scaffold
 from .workspace import (
@@ -189,6 +190,17 @@ def _narrow_opencode_profile(destination: Path, provider: str) -> None:
     auth_path.chmod(0o600)
 
 
+def _validation_failure(receipt: ValidationReceipt) -> str:
+    """Describe a failed validation by its cause, not only by its bucket."""
+
+    summary = f"validation ended with {receipt.status}"
+    if receipt.error_phase:
+        summary += f" during {receipt.error_phase}"
+    if receipt.error:
+        summary += f": {receipt.error}"
+    return summary
+
+
 def _use_utf8_output() -> None:
     """Print container output verbatim regardless of the host's locale encoding.
 
@@ -245,9 +257,7 @@ def main(argv=None) -> int:
             receipt = runner.validate_task(tasks[args.task], verbose=args.verbose)
             print(f"Receipt: {project.benchmark_dir / receipt.receipt_path}")
             if receipt.status != "validated":
-                raise InfrastructureError(
-                    f"task validation ended with {receipt.status}"
-                )
+                raise InfrastructureError(_validation_failure(receipt))
             print(f"Validated {args.task}: base fails and reference passes")
         elif args.command == "validate-tasks":
             if args.jobs <= 0:
@@ -266,7 +276,7 @@ def main(argv=None) -> int:
                 else:
                     failed.append(receipt.task)
                     print(
-                        f"[fail] {receipt.task}: validation ended with {receipt.status}",
+                        f"[fail] {receipt.task}: {_validation_failure(receipt)}",
                         flush=True,
                     )
             if failed:

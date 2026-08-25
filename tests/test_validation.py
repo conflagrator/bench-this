@@ -1,13 +1,17 @@
+import contextlib
 import json
 import subprocess
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from agent_bench import runner as runner_module
 from agent_bench.errors import CommandTimeout
 from agent_bench.models import CommandResult, Defaults, ImageConfig, ProjectConfig, TaskConfig
 from agent_bench.runner import BenchmarkRunner
+from agent_bench.workspace import remove_tree
 
 
 def git(repo: Path, *args: str) -> str:
@@ -261,3 +265,77 @@ def test_validation_does_not_reclassify_normal_assertion_output(tmp_path):
     receipt = runner.validate_task(task)
 
     assert receipt.status == "validated"
+
+
+def test_cleanup_failure_after_a_passing_phase_is_reported_with_its_cause(
+    tmp_path, monkeypatch
+):
+    """The exact shape of the defect: a green base phase, then a lost workspace.
+
+    Discarding the exception left a receipt saying only `infrastructure_error`
+    with a fully passing base phase, no message, and a reference phase that never
+    started -- which is indistinguishable from a dozen other failures.
+    """
+
+    @contextlib.contextmanager
+    def cleanup_fails(prefix, durations=None, key="workspace_cleanup"):
+        temp = tempfile.mkdtemp(prefix=prefix)
+        try:
+            yield temp
+        finally:
+            remove_tree(Path(temp))
+            if prefix == "agent-bench-base-":
+                raise OSError(22, "The system cannot access the file")
+
+    monkeypatch.setattr(runner_module, "installed_workspace", cleanup_fails)
+    runner, task = fixture(tmp_path, FakeDocker())
+    progress = []
+
+    receipt = runner.validate_task(task, progress=progress.append)
+
+    assert receipt.status == "infrastructure_error"
+    assert receipt.error_category == "infrastructure"
+    assert receipt.error_type == "OSError"
+    assert "cannot access the file" in receipt.error
+    # Attribution has to survive the phase boundary: the base phase itself passed.
+    assert receipt.error_phase == "base workspace cleanup"
+    assert receipt.base.setup == "passed"
+    assert receipt.reference.setup == "pending"
+    assert any(
+        message.startswith("[error] demo during base workspace cleanup:")
+        for message in progress
+    )
+    attempt = runner.project.benchmark_dir / receipt.receipt_path
+    traceback_text = (attempt.parent / "error.txt").read_text(encoding="utf-8")
+    assert "OSError" in traceback_text
+    latest = json.loads(
+        (runner.project.benchmark_dir / "results/validation/demo/latest.json").read_text()
+    )
+    assert latest["error_type"] == "OSError" and latest["error_phase"] == (
+        "base workspace cleanup"
+    )
+
+
+def test_setup_failure_records_its_message(tmp_path):
+    """Every infrastructure failure keeps the exception, not only its bucket."""
+
+    class FailingSetupDocker(FakeDocker):
+        def run(self, image, command, mounts, environment, timeout_seconds, network=None,
+                **kwargs):
+            if network == "bridge":
+                self.calls.append((network, timeout_seconds, list(mounts), False))
+                return CommandResult(1, "", "setup.sh: line 3: yarn: not found", 0.1)
+            return super().run(
+                image, command, mounts, environment, timeout_seconds, network=network,
+                **kwargs
+            )
+
+    runner, task = fixture(tmp_path, FailingSetupDocker())
+
+    receipt = runner.validate_task(task)
+
+    assert receipt.status == "infrastructure_error"
+    assert receipt.error_phase == "base setup"
+    assert "yarn: not found" in receipt.error
+    assert receipt.base.setup == "failed"
+

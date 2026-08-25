@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
@@ -527,9 +528,25 @@ class BenchmarkRunner:
                     solver_duration_seconds=solver_duration_seconds,
                     phase_durations=phase_durations,
                 )
-        except BenchmarkError as exc:
+        except Exception as exc:
             # Expected runner failures become data rows so the remaining matrix continues and
-            # infrastructure failures remain distinguishable.
+            # infrastructure failures remain distinguishable. Unexpected ones become rows too:
+            # escaping here would surface through `future.result()` and abandon every cell the
+            # sweep had not yet reached, discarding hours of completed work over one bad cell.
+            # KeyboardInterrupt and SystemExit are not caught, so the sweep stays interruptible.
+            if not isinstance(exc, BenchmarkError):
+                error = f"{type(exc).__name__}: {exc}".strip()
+                failure_kind = "infrastructure"
+                try:
+                    (log_dir / "error.txt").write_text(
+                        "".join(traceback.format_exception(exc)), encoding="utf-8"
+                    )
+                except OSError:
+                    # Diagnostics must never displace the failure being reported.
+                    pass
+            else:
+                error = str(exc)
+                failure_kind = self._failure_kind(exc, phase)
             return RunResult(
                 task=task.id,
                 configuration=config.id,
@@ -548,8 +565,8 @@ class BenchmarkRunner:
                 cache_write_tokens=usage.cache_write_tokens,
                 native_cost_usd=usage.native_cost_usd,
                 estimated_cost_usd=self._estimate(config, usage),
-                failure_kind=self._failure_kind(exc, phase),
-                error=str(exc),
+                failure_kind=failure_kind,
+                error=error,
                 public_test_mutation_detected=public_test_mutation_detected,
                 public_test_modified_files=public_test_modified_files,
                 public_test_deleted_files=public_test_deleted_files,
@@ -844,6 +861,10 @@ class BenchmarkRunner:
             receipt_path=str(receipt_path.relative_to(self.project.benchmark_dir)),
         )
         self._write_receipt(receipt_path, receipt)
+        # Tracked so a failure that escapes between phases still records where it
+        # arrived. A cleanup failure after a passing phase is otherwise
+        # indistinguishable from one that never started the next phase.
+        stage = "startup"
         try:
             for label, commit in (("base", task.base_commit), ("reference", task.reference_commit)):
                 phase = getattr(receipt, label)
@@ -868,12 +889,14 @@ class BenchmarkRunner:
                     f"agent-bench-{label}-", phase.phase_durations
                 ) as temp:
                     workspace = Path(temp) / "workspace"
+                    stage = f"{label} workspace"
                     phase_started = time.monotonic()
                     try:
                         export_commit(self.project.root, commit, workspace)
                     finally:
                         phase.phase_durations["workspace"] = time.monotonic() - phase_started
                     try:
+                        stage = f"{label} setup"
                         if progress is not None:
                             progress(f"[{label} setup] {task.id}")
                         phase_started = time.monotonic()
@@ -889,6 +912,7 @@ class BenchmarkRunner:
                         raise
                     phase.setup = "passed"
                     self._write_receipt(receipt_path, receipt)
+                    stage = f"{label} evaluator"
                     (
                         public_result,
                         public_evaluator_report,
@@ -934,10 +958,15 @@ class BenchmarkRunner:
                     )
                     phase.evaluator_exit = result.returncode
                     self._write_receipt(receipt_path, receipt)
+                    # Last statement inside the `with`, so a failure while
+                    # discarding the installed tree is attributed to cleanup
+                    # rather than to the phase that already succeeded.
+                    stage = f"{label} workspace cleanup"
                 # Rewritten once the tree is gone: discarding an installed
                 # workspace runs for minutes, and the receipt written above
                 # cannot carry a duration that is still being spent.
                 self._write_receipt(receipt_path, receipt)
+            stage = "verdict"
             hidden_valid = (
                 receipt.base.evaluator_exit == 1 and receipt.reference.evaluator_exit == 0
             )
@@ -953,8 +982,25 @@ class BenchmarkRunner:
                 if isinstance(exc, (KeyboardInterrupt, SystemExit))
                 else "infrastructure"
             )
+            # Recording only the bucket left every failure undiagnosable: a green
+            # base phase followed by "infrastructure_error" with no message says
+            # nothing about what went wrong. Keep the exception itself.
+            receipt.error_type = type(exc).__name__
+            receipt.error = str(exc).strip() or receipt.error_type
+            receipt.error_phase = stage
+            traceback_path = attempt / "error.txt"
+            try:
+                traceback_path.parent.mkdir(parents=True, exist_ok=True)
+                traceback_path.write_text(
+                    "".join(traceback.format_exception(exc)), encoding="utf-8"
+                )
+            except OSError:
+                # Diagnostics must never displace the failure being reported.
+                pass
             self._write_receipt(receipt_path, receipt)
             self._write_receipt(root / "latest.json", receipt)
+            if progress is not None:
+                progress(f"[error] {task.id} during {stage}: {receipt.error}")
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
             return receipt

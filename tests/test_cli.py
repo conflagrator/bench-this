@@ -21,11 +21,15 @@ def test_validate_tasks_reports_every_receipt_before_failing(tmp_path, monkeypat
                 task="passing",
                 status="validated",
                 receipt_path="results/validation/passing/latest.json",
+                error=None,
+                error_phase=None,
             )
             yield SimpleNamespace(
                 task="failing",
-                status="invalid",
+                status="infrastructure_error",
                 receipt_path="results/validation/failing/latest.json",
+                error="[WinError 1920] cannot access the file",
+                error_phase="base workspace cleanup",
             )
 
     monkeypatch.setattr(cli, "load_project", lambda _path: project)
@@ -36,7 +40,12 @@ def test_validate_tasks_reports_every_receipt_before_failing(tmp_path, monkeypat
     assert "Validating 2 tasks with 2 workers" in captured.out
     assert "[start] passing" in captured.out
     assert "[ok] passing" in captured.out
-    assert "[fail] failing" in captured.out
+    # The bucket alone made every failure undiagnosable; the line must carry the
+    # phase that failed and the exception's own message.
+    assert (
+        "[fail] failing: validation ended with infrastructure_error during "
+        "base workspace cleanup: [WinError 1920] cannot access the file"
+    ) in captured.out
     assert "1 task validation(s) failed: failing" in captured.err
 
 
