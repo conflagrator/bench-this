@@ -27,12 +27,26 @@ from .models import CommandResult
 TEXT_PIPE = {"text": True, "encoding": "utf-8", "errors": "replace"}
 
 
-# Windows has no numeric user identity, so os.getuid does not exist there. Docker
-# Desktop maps bind-mount ownership back to the host user on that platform, which
-# is what the POSIX UID is for, so pinning a conventional non-root UID keeps the
-# privilege reduction below intact instead of silently falling back to root.
-DEFAULT_CONTAINER_UID = 1000
-DEFAULT_CONTAINER_GID = 1000
+# Windows has no numeric user identity, so os.getuid does not exist there, and
+# Docker Desktop does not map bind-mount ownership back to the host user: it
+# presents every host-provided file as uid 0 gid 0 mode 0777. POSIX chmod needs
+# the effective UID to own the file or to hold CAP_FOWNER, so a container running
+# as a conventional non-root UID can write and delete host files but cannot chmod
+# them. That aborts ordinary installs -- yarn's linkBin does symlink() then
+# chmod(dest, '755'), and chmod follows the link onto a repository file:
+#   error Error: EPERM: operation not permitted, chmod '.../.bin/aggregate-generator'
+# Adding --cap-add=FOWNER does not help. Capabilities only reach a root process,
+# so the container's effective set was measured as empty either way:
+#   --user 1000:1000 --cap-drop=ALL                 CapEff 0000000000000000
+#   --user 1000:1000 --cap-drop=ALL --cap-add=FOWNER CapEff 0000000000000000
+# Running as the UID that already owns the mount restores chmod without granting
+# anything. Measured side by side, the hardened posture is unchanged --
+# CapEff 0000000000000000, NoNewPrivs 1, mknod and mount still refused -- while
+# the same yarn workspace install goes from the EPERM above to "Done in 0.47s".
+# The visible cost is that files the container creates inside the mount become
+# root-owned 0600/0700, and ownership-preserving copies warn without CAP_CHOWN.
+WINDOWS_CONTAINER_UID = 0
+WINDOWS_CONTAINER_GID = 0
 
 
 def container_user() -> str:
@@ -40,7 +54,7 @@ def container_user() -> str:
 
     if hasattr(os, "getuid"):
         return f"{os.getuid()}:{os.getgid()}"
-    return f"{DEFAULT_CONTAINER_UID}:{DEFAULT_CONTAINER_GID}"
+    return f"{WINDOWS_CONTAINER_UID}:{WINDOWS_CONTAINER_GID}"
 
 
 def diagnose_output(stdout: str, stderr: str) -> Optional[str]:

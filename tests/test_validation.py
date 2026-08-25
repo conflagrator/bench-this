@@ -10,7 +10,7 @@ import pytest
 from agent_bench import runner as runner_module
 from agent_bench.errors import CommandTimeout
 from agent_bench.models import CommandResult, Defaults, ImageConfig, ProjectConfig, TaskConfig
-from agent_bench.runner import BenchmarkRunner
+from agent_bench.runner import BenchmarkRunner, _host_file_chmod_detected
 from agent_bench.workspace import remove_tree
 
 
@@ -339,3 +339,92 @@ def test_setup_failure_records_its_message(tmp_path):
     assert "yarn: not found" in receipt.error
     assert receipt.base.setup == "failed"
 
+
+def test_setup_failure_names_the_bind_mount_chmod_mechanism(tmp_path):
+    """A package manager can spend twenty minutes before reaching the link step."""
+
+    class ChmodRefusedDocker(FakeDocker):
+        def run(self, image, command, mounts, environment, timeout_seconds, network=None,
+                **kwargs):
+            if network == "bridge":
+                self.calls.append((network, timeout_seconds, list(mounts), False))
+                return CommandResult(
+                    1,
+                    "error Error: EPERM: operation not permitted, chmod "
+                    "'/workspace/definitions/node_modules/.bin/aggregate-generator'\n",
+                    "",
+                    0.1,
+                )
+            return super().run(
+                image, command, mounts, environment, timeout_seconds, network=network,
+                **kwargs
+            )
+
+    runner, task = fixture(tmp_path, ChmodRefusedDocker())
+
+    receipt = runner.validate_task(task)
+
+    assert receipt.status == "infrastructure_error"
+    assert "presents bind-mounted host files as uid 0" in receipt.error
+    assert "references/setup.md" in receipt.error
+
+
+class DoctorDocker(FakeDocker):
+    """Answer the handful of calls `doctor` makes before it inspects profiles."""
+
+    def __init__(self, chmod_returncode):
+        super().__init__()
+        self.chmod_returncode = chmod_returncode
+        self.probes = []
+
+    def server_version(self):
+        return "99.0"
+
+    def image_exists(self, image):
+        return True
+
+    def run(self, image, command, mounts, environment, timeout_seconds, **kwargs):
+        self.probes.append((command, [mount.target for mount in mounts]))
+        return CommandResult(self.chmod_returncode, "", "", 0.1)
+
+
+@pytest.mark.parametrize(
+    "chmod_returncode,expected",
+    [(0, True), (1, False)],
+)
+def test_doctor_probes_whether_the_container_may_chmod_host_files(
+    tmp_path, chmod_returncode, expected
+):
+    """Detection turns a twenty-minute install mystery into a named check."""
+
+    docker = DoctorDocker(chmod_returncode)
+    runner, _ = fixture(tmp_path, docker)
+
+    checks = {label: (passed, detail) for label, passed, detail in runner.doctor()}
+
+    passed, detail = checks["mount-permissions"]
+    assert passed is expected
+    command, targets = docker.probes[0]
+    assert "chmod 755 /workspace/host-written" in command[-1]
+    assert targets == ["/workspace"]
+    if not expected:
+        assert "presents bind-mounted host files as uid 0" in detail
+        assert "references/setup.md" in detail
+
+
+@pytest.mark.parametrize(
+    "output,detected",
+    [
+        (
+            "error Error: EPERM: operation not permitted, chmod '/workspace/a/.bin/b'",
+            True,
+        ),
+        ("chmod: changing permissions of 'src/index.ts': Operation not permitted", True),
+        # Line-anchored like the other signatures, so ordinary test output that
+        # merely mentions these words cannot be mistaken for the real failure.
+        ("ok 4 - rejects chmod when the operation is not permitted elsewhere", False),
+        ("1 test failed: expected an operation not permitted error\nchmod works\n", False),
+    ],
+)
+def test_host_file_chmod_signature_matches_only_real_refusals(output, detected):
+    assert _host_file_chmod_detected(output, "") is detected

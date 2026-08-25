@@ -1,3 +1,4 @@
+import os
 import stat
 import textwrap
 
@@ -5,7 +6,7 @@ import pytest
 
 from conftest import REQUIRES_POSIX_SHELL, write_fake_docker
 
-from agent_bench.docker import DockerEngine
+from agent_bench.docker import DockerEngine, container_user
 from agent_bench.errors import CommandTimeout, InfrastructureError
 
 
@@ -73,6 +74,15 @@ def test_build_failure_reports_non_ascii_output_without_crashing(tmp_path):
         DockerEngine(docker).build("image", tmp_path / "Dockerfile", tmp_path)
 
     assert CURLY_QUOTE in str(failure.value)
+
+
+def test_windows_runs_as_the_uid_that_owns_bind_mounted_files():
+    """Docker Desktop presents host files as uid 0, and only their owner may chmod them."""
+
+    if os.name == "nt":
+        assert container_user() == "0:0"
+    else:
+        assert container_user() == f"{os.getuid()}:{os.getgid()}"
 
 
 @REQUIRES_POSIX_SHELL

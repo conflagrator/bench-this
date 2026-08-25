@@ -67,6 +67,29 @@ _VALIDATION_INFRASTRUCTURE_PATTERNS = (
 )
 
 
+# Line-anchored like the validation signatures below, so a test that merely
+# prints these words cannot be mistaken for the real permission failure.
+_HOST_FILE_CHMOD_PATTERN = re.compile(
+    r"(?im)^[^\n]*(?:"
+    r"\bchmod\b[^\n]*\b(?:operation not permitted|EPERM)\b"
+    r"|\b(?:operation not permitted|EPERM)\b[^\n]*\bchmod\b"
+    r")"
+)
+
+HOST_FILE_CHMOD_EXPLANATION = (
+    "the container cannot chmod a file that came from the host. Docker Desktop "
+    "presents bind-mounted host files as uid 0, so only a container running as "
+    "uid 0 may change their mode; see references/setup.md. No setup step may "
+    "chmod a file that came from the repository."
+)
+
+
+def _host_file_chmod_detected(stdout: str, stderr: str) -> bool:
+    """Recognize the bind-mount chmod refusal that aborts ordinary installs."""
+
+    return bool(_HOST_FILE_CHMOD_PATTERN.search(f"{stdout}\n{stderr}"))
+
+
 def _unique_id(prefix: str) -> str:
     """Create a sortable identity that remains unique across repeated invocations."""
 
@@ -146,6 +169,7 @@ class BenchmarkRunner:
             )
             return checks
         checks.append(("image", True, self.project.image.name))
+        checks.append(("mount-permissions", *self._check_mount_permissions()))
 
         try:
             tasks = discover_tasks(self.project)
@@ -175,6 +199,33 @@ class BenchmarkRunner:
                 checks.append((f"identity:{config.id}", False, str(exc)))
         return checks
 
+    def _check_mount_permissions(self) -> Tuple[bool, str]:
+        """Prove the container can chmod a host-written file in a bind mount.
+
+        Package managers routinely chmod files they did not create -- yarn's
+        linkBin does symlink() then chmod(dest, '755'), and chmod follows the link
+        onto a repository file. Where that is refused, an install fails deep into
+        its link phase with an error that names neither the mount nor the UID.
+        """
+
+        with installed_workspace("agent-bench-mount-probe-") as temp:
+            workspace = Path(temp) / "workspace"
+            workspace.mkdir(parents=True)
+            (workspace / "host-written").write_text("probe\n", encoding="utf-8")
+            try:
+                result = self.docker.run(
+                    self.project.image.name,
+                    ["/bin/sh", "-lc", "chmod 755 /workspace/host-written"],
+                    [Mount(workspace, "/workspace")],
+                    {},
+                    60,
+                )
+            except BenchmarkError as exc:
+                return False, str(exc)
+        if result.returncode:
+            return False, HOST_FILE_CHMOD_EXPLANATION
+        return True, "container can chmod host-provided files"
+
     def _setup(
         self,
         workspace: Path,
@@ -200,7 +251,13 @@ class BenchmarkRunner:
                 stream_output=stream_output,
             )
         if result.returncode:
-            raise InfrastructureError(f"setup failed: {result.stderr.strip() or result.stdout.strip()}")
+            detail = result.stderr.strip() or result.stdout.strip()
+            # A dependency install can spend twenty minutes before reaching the
+            # link step that trips this, so name the mechanism at the moment it
+            # fails rather than leaving a bare package-manager error.
+            if _host_file_chmod_detected(result.stdout, result.stderr):
+                detail = f"{detail}\n\n{HOST_FILE_CHMOD_EXPLANATION}"
+            raise InfrastructureError(f"setup failed: {detail}")
 
     def _preflight(
         self,

@@ -43,6 +43,24 @@ def test_installed_workspace_is_removable_after_a_container_links_into_it(tmp_pa
     assert not workspace.exists()
 
 
+@REQUIRES_DOCKER
+def test_container_may_chmod_a_host_written_file(tmp_path: Path):
+    """Package managers chmod files they did not create; the runner must allow it."""
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "host-written").write_text("probe\n", encoding="utf-8")
+
+    result = DockerEngine().run(
+        IMAGE,
+        ["/bin/sh", "-lc", "chmod 755 /workspace/host-written"],
+        [Mount(workspace, "/workspace")],
+        {},
+        60,
+    )
+
+    assert result.returncode == 0, result.stderr
+
 
 @REQUIRES_DOCKER
 def test_hidden_tests_are_mounted_only_after_solver_exit(tmp_path: Path):
