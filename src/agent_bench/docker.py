@@ -14,6 +14,19 @@ from .errors import CommandTimeout, InfrastructureError
 from .models import CommandResult
 
 
+# Containers emit UTF-8. Text mode without an explicit encoding decodes with
+# locale.getpreferredencoding(False) instead, which on a non-UTF-8 Windows host is
+# cp1252 -- a codec that leaves 0x81, 0x8D, 0x8F, 0x90 and 0x9D undefined. A single
+# typographic character in tool output was therefore enough to kill the log
+# consumer thread outright:
+#   UnicodeDecodeError: 'charmap' codec can't decode byte 0x9d ... <undefined>
+# Piping U+201D (e2 80 9d) through the streaming call below reproduces it under
+# cp1252 and decodes cleanly as UTF-8, so the container output was valid and the
+# host-side decoder was wrong. `replace` keeps a stray non-UTF-8 byte from ever
+# failing a run over output that is only ever read as diagnostics.
+TEXT_PIPE = {"text": True, "encoding": "utf-8", "errors": "replace"}
+
+
 # Windows has no numeric user identity, so os.getuid does not exist there. Docker
 # Desktop maps bind-mount ownership back to the host user on that platform, which
 # is what the POSIX UID is for, so pinning a conventional non-root UID keeps the
@@ -66,7 +79,7 @@ class DockerEngine:
         result = subprocess.run(
             [self.executable, "build", "-t", image, "-f", str(dockerfile), str(context)],
             capture_output=True,
-            text=True,
+            **TEXT_PIPE,
         )
         if result.returncode:
             raise InfrastructureError(f"Docker build failed: {result.stderr.strip()}")
@@ -78,7 +91,7 @@ class DockerEngine:
             result = subprocess.run(
                 [self.executable, "info", "--format", "{{.ServerVersion}}"],
                 capture_output=True,
-                text=True,
+                **TEXT_PIPE,
             )
         except FileNotFoundError as exc:
             raise InfrastructureError(f"Docker executable not found: {self.executable}") from exc
@@ -93,7 +106,7 @@ class DockerEngine:
         result = subprocess.run(
             [self.executable, "image", "inspect", image],
             capture_output=True,
-            text=True,
+            **TEXT_PIPE,
         )
         return result.returncode == 0
 
@@ -103,7 +116,7 @@ class DockerEngine:
         result = subprocess.run(
             [self.executable, "image", "inspect", "--format", "{{.Id}}", image],
             capture_output=True,
-            text=True,
+            **TEXT_PIPE,
         )
         if result.returncode or not result.stdout.strip().startswith("sha256:"):
             detail = result.stderr.strip() or result.stdout.strip() or "image not found"
@@ -200,7 +213,7 @@ class DockerEngine:
                 args,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                **TEXT_PIPE,
                 bufsize=1,
                 env=process_environment,
             )
@@ -234,8 +247,8 @@ class DockerEngine:
                 removal = subprocess.run(
                     [self.executable, "rm", "-f", name],
                     capture_output=True,
-                    text=True,
                     timeout=10,
+                    **TEXT_PIPE,
                 )
             except subprocess.TimeoutExpired:
                 process.kill()

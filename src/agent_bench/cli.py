@@ -189,9 +189,26 @@ def _narrow_opencode_profile(destination: Path, provider: str) -> None:
     auth_path.chmod(0o600)
 
 
+def _use_utf8_output() -> None:
+    """Print container output verbatim regardless of the host's locale encoding.
+
+    Streamed container output is UTF-8 and is written straight to this process's
+    stdout and stderr. Those default to the locale encoding, which on a non-UTF-8
+    Windows host is cp1252, so a single typographic character in tool output
+    raised UnicodeEncodeError and took down the run that produced it. Decoding was
+    fixed at the pipe (see `docker.TEXT_PIPE`); this is the matching re-encode.
+    """
+
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv=None) -> int:
     """Dispatch commands and render expected failures without tracebacks."""
 
+    _use_utf8_output()
     args = _parser().parse_args(argv)
     try:
         if args.command == "init":

@@ -1,11 +1,78 @@
 import stat
+import textwrap
 
 import pytest
 
-from conftest import REQUIRES_POSIX_SHELL
+from conftest import REQUIRES_POSIX_SHELL, write_fake_docker
 
 from agent_bench.docker import DockerEngine
-from agent_bench.errors import CommandTimeout
+from agent_bench.errors import CommandTimeout, InfrastructureError
+
+
+# U+201D encodes as e2 80 9d. Byte 0x9d is undefined in cp1252, so decoding this
+# with the host locale on a non-UTF-8 Windows console raised UnicodeDecodeError
+# inside the log-consumer thread and killed it.
+CURLY_QUOTE = "”"
+
+
+def test_container_output_decodes_as_utf8_regardless_of_host_locale(tmp_path):
+    """Tool output is UTF-8; decoding it with the host locale killed the run."""
+
+    docker = write_fake_docker(
+        tmp_path,
+        textwrap.dedent(
+            """
+            import sys
+
+            sys.stdout.buffer.write("done \\u201d ok\\n".encode("utf-8"))
+            sys.stdout.buffer.flush()
+            # A byte that is invalid under both cp1252 and strict UTF-8: without
+            # errors="replace" this raises rather than degrading to U+FFFD.
+            sys.stderr.buffer.write(b"\\x9d partial\\n")
+            sys.stderr.buffer.flush()
+            """
+        ),
+    )
+    stdout_log = tmp_path / "stdout.log"
+    stderr_log = tmp_path / "stderr.log"
+
+    result = DockerEngine(docker).run(
+        "fixture",
+        ["command"],
+        [],
+        {},
+        timeout_seconds=60,
+        stdout_path=stdout_log,
+        stderr_path=stderr_log,
+    )
+
+    assert result.returncode == 0
+    # Reaching these at all proves the consumer threads survived the decode.
+    assert result.stdout == f"done {CURLY_QUOTE} ok\n"
+    assert result.stderr == "� partial\n"
+    assert stdout_log.read_text(encoding="utf-8") == f"done {CURLY_QUOTE} ok\n"
+    assert stderr_log.read_text(encoding="utf-8") == "� partial\n"
+
+
+def test_build_failure_reports_non_ascii_output_without_crashing(tmp_path):
+    """BuildKit progress is the most likely place for non-ASCII to appear."""
+
+    docker = write_fake_docker(
+        tmp_path,
+        textwrap.dedent(
+            """
+            import sys
+
+            sys.stderr.buffer.write("failed \\u201d step\\n".encode("utf-8"))
+            sys.exit(1)
+            """
+        ),
+    )
+
+    with pytest.raises(InfrastructureError) as failure:
+        DockerEngine(docker).build("image", tmp_path / "Dockerfile", tmp_path)
+
+    assert CURLY_QUOTE in str(failure.value)
 
 
 @REQUIRES_POSIX_SHELL
